@@ -11,6 +11,8 @@ let anTachMarksB = [];
 /** Décalage samples appliqué à B pour aligner sur tach A (0 = pas d'align). */
 let anAlignShiftB = 0;
 let anP    = { g:2, fs:1000, n:0, t:0 };
+/** Params sonde B (F= mesuré propre — ne pas réutiliser anP.fs en dual). */
+let anPB   = null;
 let _anDualArm = false;
 let _anGotA = false;
 let _anGotB = false;
@@ -159,12 +161,19 @@ function _anSigForProbe(probe) {
 function analyseFlushB() {
   anDataB = null;
   anDataDisplayB = null;
+  anPB = null;
   anMagB = null;
   anMagVelB = null;
   anDemodResultB = null;
   anTachMarksB = [];
   anAlignShiftB = 0;
   _anGotB = false;
+}
+
+/** Fs effectif sonde B (header F= B), fallback A. */
+function _anFsB() {
+  if (anPB && anPB.fs > 0) return anPB.fs;
+  return (anP && anP.fs) ? anP.fs : 0;
 }
 window.analyseFlushB = analyseFlushB;
 
@@ -276,6 +285,15 @@ let anCursorX = -1;
 /** Curseurs temporels : {t, amp} | null — clic1 puis clic2 → Δt / RPM */
 let anTimeC1 = null;
 let anTimeC2 = null;
+/** Snap pic local (sinon placement exact au sample sous le doigt). */
+let anTimeCursorSnap = (function () {
+  try {
+    const v = localStorage.getItem('anTimeCursorSnap');
+    if (v === '0') return false;
+    if (v === '1') return true;
+  } catch (e) {}
+  return true;
+})();
 let _bumpStatusLines = ['Mode pret - appuyez DEMARRER', ''];
 let bumpLiveG = 2;
 let bumpLiveRunning = false;
@@ -359,6 +377,11 @@ function _anMaxVal() {
   if (anMode === 'time') return anP.t || 1;
   if (anMode === 'demod' && anDemodResult)
     return anDemodResult.freqsRpm[anDemodResult.freqsRpm.length - 1] || DEMOD_FMAX_RPM;
+  // Filtre affichage ON : axe FFT limité au Fmax AAF (pas Fs/2) — évite fausse promesse Nyquist.
+  const cut = (typeof _anDisplayCutoffHz === 'function') ? _anDisplayCutoffHz() : 0;
+  if (anDispFilterOn && cut > 0 && anP && anP.fs) {
+    return Math.min(cut * 60, (anP.fs / 2) * 60);
+  }
   if (anUnit === 'g') return fftMaxRpmG(anP.fs);
   return (typeof fftMaxRpmVel === 'function') ? fftMaxRpmVel(anP.fs) : fftMaxRpmG(anP.fs);
 }
@@ -396,13 +419,28 @@ function acqStartTemporal(opts) {
   _acqStartMs = Date.now();
   _acqTransfer = false;
   _acqActive = true;
+  _acqHoldHeartbeat(true);
   const ov = document.getElementById('an-acq-overlay');
   if (ov) { ov.style.display = 'flex'; ov.setAttribute('aria-hidden', 'false'); }
   showTab('analyse');
   _acqUpdateHeader();
   if (_acqRaf) cancelAnimationFrame(_acqRaf);
   _acqRaf = requestAnimationFrame(_acqAnimFrame);
+  _acqArmStuckWatch();
 }
+
+/** Pendant capture ESP (boucle bloquante), le PONG peut manquer → hold heartbeat. */
+let _acqHbHold = false;
+function _acqHoldHeartbeat(on) {
+  if (!!on === _acqHbHold) return;
+  _acqHbHold = !!on;
+  if (_acqHbHold) {
+    if (typeof wsBeginHeavy === 'function') wsBeginHeavy();
+  } else if (typeof wsEndHeavy === 'function') {
+    wsEndHeavy();
+  }
+}
+window._acqHoldHeartbeat = _acqHoldHeartbeat;
 
 function acqShowProgress(payload) {
   // Sync/Bode ne doivent pas voler l'onglet Analyse avec l'overlay temporel
@@ -427,6 +465,7 @@ function acqShowProgress(payload) {
     n: nM ? parseInt(nM[1], 10) : AN_FIXED_SAMPLES,
     autoRange: false,
   };
+  _acqHoldHeartbeat(true);
   if (_acqActive) {
     // Recaler durée ESP sans rebond du cadran (2e ACQ_PROGRESS quasi identique)
     const sameFs = !opts.fsHz || opts.fsHz === _acqMeta.fs;
@@ -458,6 +497,7 @@ let _acqStuckTimer = null;
 function acqHideProgress() {
   _acqActive = false;
   _acqTransfer = false;
+  _acqHoldHeartbeat(false);
   if (_acqStuckTimer) { clearTimeout(_acqStuckTimer); _acqStuckTimer = null; }
   if (_acqRaf) { cancelAnimationFrame(_acqRaf); _acqRaf = null; }
   const ov = document.getElementById('an-acq-overlay');
@@ -956,8 +996,20 @@ function _analyseAfterReceive(t, fromB) {
   anApplyLayoutByMode();
   anUpdateBtnStates();
   showTab('analyse');
-  anUpdateStats();
-  analyseDraw();
+  // Filtre AAF JS (si ON) puis 32 kHz → démod directe (évite FFT large bande trompeuse).
+  const nom = _anNominalFs(anP && anP.fs);
+  if (anDispFilterOn) {
+    _anApplyDisplayFilter(true);
+  } else {
+    _anSyncDispFilterBtn();
+    anUpdateStats();
+    analyseDraw();
+  }
+  if (!fromB && nom >= 30000) {
+    setTimeout(function () {
+      if (anData && typeof analyseRunDemod === 'function') analyseRunDemod();
+    }, 80);
+  }
   if (!fromB) _anPersistSave();
 }
 
@@ -1115,12 +1167,22 @@ function analyseReceiveBlocB(g, fs, t, n, raw) {
     if (!anData) {
       anP = { g, fs, t, n };
     }
-  } else if (Math.abs(fs - anP.fs) > 1 || g !== anP.g) {
-    if (typeof termAddLine === 'function') {
-      termAddLine('[B] !! G/Fs différent de A (A: ' + anP.g + 'g/' + anP.fs +
-        '  B: ' + g + 'g/' + fs + ') — affichage quand même', 'sys');
+  } else if (_anGotA && anP) {
+    // Horloges A/B diffèrent ~±1–2 % : ne pas alarmer sur Fs mesuré.
+    // Ne comparer que si A de CETTE session est déjà là (évite anP périmé).
+    const gA = Number(anP.g), gB = Number(g);
+    const gBad = Number.isFinite(gA) && Number.isFinite(gB) && gA !== gB;
+    const fsA = Number(anP.fs), fsB = Number(fs);
+    const rel = (Number.isFinite(fsA) && Number.isFinite(fsB) && fsA > 0)
+      ? Math.abs(fsB - fsA) / fsA : 0;
+    if (gBad || rel > 0.08) {
+      if (typeof termAddLine === 'function') {
+        termAddLine('[B] !! G/Fs différent de A (A: ' + anP.g + 'g/' + anP.fs +
+          '  B: ' + g + 'g/' + fs + ') — affichage quand même', 'sys');
+      }
     }
   }
+  anPB = { g, fs, t, n };
   anDataB = _analyseFillFloat(raw, g, Math.min(n, raw.length));
   anDataDisplayB = null;
   anMagB = null; anMagVelB = null; anMagDispB = null; anDemodResultB = null;
@@ -1444,6 +1506,21 @@ function _anClearTimeCursors() {
   _anUpdateTimeCursorBar();
 }
 
+function _anFmtTimeCursorT(t) {
+  // Plus de décimales si zoom / Δt fins (ex. 30 kRPM → 2 ms)
+  if (!isFinite(t)) return '0';
+  if (Math.abs(t) < 0.02) return t.toFixed(6);
+  if (Math.abs(t) < 0.2) return t.toFixed(5);
+  return t.toFixed(4);
+}
+
+function _anToggleTimeCursorSnap() {
+  anTimeCursorSnap = !anTimeCursorSnap;
+  try { localStorage.setItem('anTimeCursorSnap', anTimeCursorSnap ? '1' : '0'); } catch (e) {}
+  _anUpdateTimeCursorBar();
+}
+window._anToggleTimeCursorSnap = _anToggleTimeCursorSnap;
+
 function _anUpdateTimeCursorBar() {
   const el = document.getElementById('an-time-cursors');
   if (!el) return;
@@ -1453,20 +1530,30 @@ function _anUpdateTimeCursorBar() {
     return;
   }
   el.style.display = 'block';
-  let html = '';
+  const snapLbl = anTimeCursorSnap ? 'Snap pic: ON' : 'Snap pic: OFF';
+  let html = '<button type="button" class="tc-snap-btn" onclick="_anToggleTimeCursorSnap()"' +
+    ' title="ON = colle au pic local (fenêtre serrée). OFF = sample exact sous le doigt (plus précis pour Δt / RPM).">' +
+    snapLbl + '</button> ';
   if (anTimeC1) {
-    html += '<span class="tc1">C1</span> t=' + anTimeC1.t.toFixed(4) + ' s  ' +
+    html += '<span class="tc1">C1</span> t=' + _anFmtTimeCursorT(anTimeC1.t) + ' s  ' +
       anTimeC1.amp.toFixed(anUnit === 'g' ? 4 : 3) + ' ' + _anUnitShort();
   }
   if (anTimeC2) {
-    html += ' &nbsp;|&nbsp; <span class="tc2">C2</span> t=' + anTimeC2.t.toFixed(4) + ' s  ' +
+    html += ' &nbsp;|&nbsp; <span class="tc2">C2</span> t=' + _anFmtTimeCursorT(anTimeC2.t) + ' s  ' +
       anTimeC2.amp.toFixed(anUnit === 'g' ? 4 : 3) + ' ' + _anUnitShort();
     const dt = Math.abs(anTimeC2.t - anTimeC1.t);
-    if (dt > 1e-9) {
+    if (dt > 1e-12) {
       const rpm = 60 / dt;
       const hz = 1 / dt;
-      html += ' &nbsp;|&nbsp; <span class="tc-delta">Δt=' + dt.toFixed(4) + ' s → ' +
-        rpm.toFixed(1) + ' RPM</span> (' + hz.toFixed(2) + ' Hz)';
+      const dtStr = (dt < 0.02) ? dt.toFixed(6) : dt.toFixed(4);
+      const rpmStr = (rpm >= 10000) ? rpm.toFixed(0) : (rpm >= 1000 ? rpm.toFixed(1) : rpm.toFixed(2));
+      const hzStr = (hz >= 100) ? hz.toFixed(1) : hz.toFixed(2);
+      html += ' &nbsp;|&nbsp; <span class="tc-delta">Δt=' + dtStr + ' s → ' +
+        rpmStr + ' RPM</span> (' + hzStr + ' Hz)';
+      if (anP && anP.fs > 0) {
+        const dSamp = Math.round(dt * anP.fs);
+        html += ' <span style="color:#888">[' + dSamp + ' smp]</span>';
+      }
     }
   } else {
     html += ' <span style="color:#888">— clic 2ᵉ point pour Δt / RPM</span>';
@@ -1474,19 +1561,31 @@ function _anUpdateTimeCursorBar() {
   el.innerHTML = html;
 }
 
-/** Snap au pic local (|amp| max) autour du clic. */
+/**
+ * Placement curseur temporel.
+ * - Toujours quantifié au sample (limite physique = 1/Fs).
+ * - Snap pic optionnel, fenêtre serrée (max ~1.5 ms) pour ne pas
+ *   « sauter » d'un pic à l'autre quand on vise un Δt fin (ex. 30 kRPM = 2 ms).
+ */
 function _anSnapTimePeak(tClick) {
   _anEnsureTimeIntegrated();
   const sig = _anTimeSigA();
-  if (!sig || !anP.fs) return { t: tClick, amp: 0 };
+  if (!sig || !anP.fs) return { t: tClick, amp: 0, ampAbs: 0 };
   const fs = anP.fs;
   const n = Math.min(anP.n, sig.length);
   let idx = Math.round(tClick * fs);
   idx = Math.max(0, Math.min(n - 1, idx));
-  // fenêtre ~2 % de la vue, min 3 samples, max ~20 ms
+
+  if (!anTimeCursorSnap) {
+    const a = sig[idx];
+    return { t: idx / fs, amp: a, ampAbs: Math.abs(a) };
+  }
+
+  // ~0.4 % de la vue, plafonné à 1.5 ms (avant : 2 % / 20 ms → trop large)
   const span = Math.max(anZMax - anZMin, 1e-6);
-  let win = Math.round(span * 0.02 * fs);
-  win = Math.max(3, Math.min(win, Math.round(0.02 * fs)));
+  let win = Math.round(span * 0.004 * fs);
+  const maxWin = Math.max(2, Math.round(0.0015 * fs));
+  win = Math.max(2, Math.min(win, maxWin));
   const lo = Math.max(0, idx - win);
   const hi = Math.min(n - 1, idx + win);
   let best = idx, bestA = Math.abs(sig[idx]);
@@ -2030,12 +2129,13 @@ function _anEnsureFftB() {
     anMagB = null; anMagVelB = null; anMagDispB = null; return;
   }
   const nB = chunkB.length;
-  if (!anMagB) anMagB = computeFFT(chunkB, nB, anP.fs);
+  const fsB = _anFsB();
+  if (!anMagB) anMagB = computeFFT(chunkB, nB, fsB);
   if (anUnit === 'mm/s' && !anMagVelB) {
-    anMagVelB = computeVelFFT(chunkB, anP.fs, nB);
+    anMagVelB = computeVelFFT(chunkB, fsB, nB);
   }
   if (anUnit === 'mm' && !anMagDispB && typeof computeDispFFT === 'function') {
-    anMagDispB = computeDispFFT(chunkB, anP.fs, nB);
+    anMagDispB = computeDispFFT(chunkB, fsB, nB);
   }
 }
 
@@ -2099,12 +2199,17 @@ function anDrawFFT() {
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   const zMin = anZMin, zMax = Math.min(anZMax, maxRpm);
-  const P = APAD, fs = anP.fs;
+  const P = APAD, fs = anP.fs, fsB = _anFsB();
   // Échelle = nFFT du spectre (zone sél. si présente), jamais anP.n seul
   const nFFT = _anFftNFromMag(mag || magB);
-  const rpmPB = (fs / nFFT) * 60, span = zMax - zMin;
+  const nFftB = magB ? _anFftNFromMag(magB) : nFFT;
+  const rpmPB = (fs / nFFT) * 60;
+  const rpmPB_B = (fsB / nFftB) * 60;
+  const span = zMax - zMin;
   const minB = Math.max(1, Math.floor(zMin / rpmPB));
   const maxB = Math.min(nFFT / 2 - 1, Math.ceil(zMax / rpmPB));
+  const minBB = Math.max(1, Math.floor(zMin / rpmPB_B));
+  const maxBB = Math.min(nFftB / 2 - 1, Math.ceil(zMax / rpmPB_B));
   const pW = W - P.l - P.r, pH = H - P.t - P.b;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = '#555'; ctx.lineWidth = 1; ctx.strokeRect(P.l, P.t, pW, pH);
@@ -2114,8 +2219,8 @@ function anDrawFFT() {
     for (let i = minB; i <= limA; i++) if (mag[i] > maxPeak) maxPeak = mag[i];
   }
   if (_anVisB() && magB) {
-    const lim = Math.min(maxB, magB.length - 1);
-    for (let i = minB; i <= lim; i++) if (magB[i] > maxPeak) maxPeak = magB[i];
+    const lim = Math.min(maxBB, magB.length - 1);
+    for (let i = minBB; i <= lim; i++) if (magB[i] > maxPeak) maxPeak = magB[i];
   }
   if (maxPeak === 0) maxPeak = 1;
   const ampK = _anAmpScaleFromPeak();
@@ -2156,8 +2261,8 @@ function anDrawFFT() {
   const dualFft = !!magB;
   ctx.save(); ctx.beginPath(); ctx.rect(P.l, P.t, pW, pH); ctx.clip();
   if (_anVisB() && magB) {
-    const maxBB = Math.min(maxB, magB.length - 1);
-    _anStrokeMag(ctx, magB, minB, maxBB, rpmPB, zMin, span, pW, pH, aSDraw, AN_COLOR_B, AN_FILL_B, maxPeak);
+    const limStrokeB = Math.min(maxBB, magB.length - 1);
+    _anStrokeMag(ctx, magB, minBB, limStrokeB, rpmPB_B, zMin, span, pW, pH, aSDraw, AN_COLOR_B, AN_FILL_B, maxPeak);
   }
   if (_anVisA() && mag) {
     const maxBA = Math.min(maxB, mag.length - 1);
@@ -2167,10 +2272,13 @@ function anDrawFFT() {
   }
   // Pic sur la 1re sonde visible
   const magPk = _anVisA() && mag ? mag : (_anVisB() && magB ? magB : null);
+  const rpmPk = (_anVisA() && mag) ? rpmPB : rpmPB_B;
+  const minPk = (_anVisA() && mag) ? minB : minBB;
+  const maxPk = (_anVisA() && mag) ? maxB : maxBB;
   if (magPk) {
-    const pkB = fftPeakBin(magPk, Math.min(maxB, magPk.length - 1));
-    if (pkB >= minB) {
-      const xP = P.l + (pkB * rpmPB - zMin) / span * pW;
+    const pkB = fftPeakBin(magPk, Math.min(maxPk, magPk.length - 1));
+    if (pkB >= minPk) {
+      const xP = P.l + (pkB * rpmPk - zMin) / span * pW;
       ctx.strokeStyle = '#666'; ctx.lineWidth = 1; ctx.setLineDash([5, 3]);
       ctx.beginPath(); ctx.moveTo(xP, P.t); ctx.lineTo(xP, P.t + pH); ctx.stroke();
       ctx.setLineDash([]);
@@ -3419,12 +3527,13 @@ function analyseFFTSel() {
   anMagB=null; anMagVelB=null;
   const sigB=anDataDisplayB||anDataB;
   if(sigB&&sigB.length){
-    const i1b=Math.min(sigB.length-1,Math.round(anSelEnd*fs));
-    const i0b=Math.max(0,Math.round(anSelStart*fs));
+    const fsB=_anFsB();
+    const i1b=Math.min(sigB.length-1,Math.round(anSelEnd*fsB));
+    const i0b=Math.max(0,Math.round(anSelStart*fsB));
     if(i1b-i0b>=63){
       const chunkB=sigB.slice(i0b,i1b+1);
-      anMagB=computeFFT(chunkB,chunkB.length,fs);
-      anMagVelB=computeVelFFT(chunkB,fs,chunkB.length);
+      anMagB=computeFFT(chunkB,chunkB.length,fsB);
+      anMagVelB=computeVelFFT(chunkB,fsB,chunkB.length);
     }
   }
   anMode='fft'; anUnit='g'; anCursorX=-1;
@@ -3953,6 +4062,119 @@ function analyseExportWAV(){
 let anDataDisplay=null;
 let anFilterInfo='';
 
+/** Filtre d'affichage AAF (théorie fabricant) — ON par défaut. OFF = Fs/2. */
+let anDispFilterOn = true;
+
+/** Coupure PB JS par ODR nominal (Hz) — alignée sur AAF ICM (datasheet). 32k = pas de PB. */
+const AN_DISP_CUTOFF_HZ = {
+  1000: 394,
+  2000: 785,
+  4000: 1639,
+  8000: 3217,
+  16000: 3979,
+  32000: 0
+};
+
+function _anNominalFs(fs) {
+  const cands = [1000, 2000, 4000, 8000, 16000, 32000];
+  const x = Number(fs) || 0;
+  let best = 16000, bd = Math.abs(x - best);
+  for (let i = 0; i < cands.length; i++) {
+    const d = Math.abs(x - cands[i]);
+    if (d < bd) { bd = d; best = cands[i]; }
+  }
+  return best;
+}
+
+function _anDisplayCutoffHz() {
+  if (!anDispFilterOn || !anP || !anP.fs) return 0;
+  const c = AN_DISP_CUTOFF_HZ[_anNominalFs(anP.fs)];
+  return c > 0 ? c : 0;
+}
+
+function _anSyncDispFilterBtn() {
+  const btn = document.getElementById('btn-an-disp-filt');
+  if (!btn) return;
+  btn.textContent = anDispFilterOn ? 'Filtre ON' : 'Filtre OFF';
+  btn.classList.toggle('active', anDispFilterOn);
+}
+
+function _anApplyDisplayFilter(silent) {
+  if (!anData || !anP || !anP.fs) {
+    _anSyncDispFilterBtn();
+    return;
+  }
+  anMag = null; anMagVel = null; anMagDisp = null;
+  anMagB = null; anMagVelB = null; anMagDispB = null;
+  _anInvalidateTimeIntegrated();
+
+  if (!anDispFilterOn) {
+    anDataDisplay = null;
+    anDataDisplayB = null;
+    anFilterInfo = '';
+    _anUpdateFilterLabel();
+    _anSyncDispFilterBtn();
+    if (anMode === 'fft') _anZoomFullSpectrum();
+    anUpdateStats();
+    analyseDraw();
+    if (!silent && typeof termAddLine === 'function') {
+      termAddLine('[filtre] OFF — FFT jusqu\'à Fs/2', 'sys');
+    }
+    return;
+  }
+
+  const cut = _anDisplayCutoffHz();
+  if (!(cut > 0)) {
+    // 32 kHz : pas de PB AAF (bande ouverte) — état ON mais sans coupure
+    anDataDisplay = null;
+    anDataDisplayB = null;
+    anFilterInfo = '';
+    _anUpdateFilterLabel();
+    _anSyncDispFilterBtn();
+    if (anMode === 'fft') _anZoomFullSpectrum();
+    anUpdateStats();
+    analyseDraw();
+    return;
+  }
+
+  const nyq = anP.fs / 2;
+  const fc = Math.min(cut, nyq * 0.98);
+  if (typeof wsBeginHeavy === 'function') wsBeginHeavy();
+  setTimeout(function () {
+    try {
+      anDataDisplay = applyFilter(anData, anP.fs, 'pb', fc, null);
+      anDataDisplayB = anDataB ? applyFilter(anDataB, anP.fs, 'pb', fc, null) : null;
+      anFilterInfo = 'AAF ' + (fc >= 1000 ? (fc / 1000).toFixed(1) + ' kHz' : fc.toFixed(0) + ' Hz');
+    } catch (e) {
+      anDataDisplay = null;
+      anDataDisplayB = null;
+      anFilterInfo = '';
+      if (typeof termAddLine === 'function') termAddLine('[filtre] erreur: ' + e, 'sys');
+    }
+    if (typeof wsEndHeavy === 'function') wsEndHeavy();
+    _anUpdateFilterLabel();
+    _anSyncDispFilterBtn();
+    if (anMode === 'fft') _anZoomFullSpectrum();
+    anCursorX = -1;
+    anUpdateStats();
+    analyseDraw();
+    if (!silent && typeof termAddLine === 'function') {
+      termAddLine('[filtre] ON ' + anFilterInfo, 'sys');
+    }
+  }, 20);
+}
+
+function analyseToggleDisplayFilter() {
+  if (!anData) {
+    anDispFilterOn = !anDispFilterOn;
+    _anSyncDispFilterBtn();
+    return;
+  }
+  anDispFilterOn = !anDispFilterOn;
+  _anApplyDisplayFilter(false);
+}
+window.analyseToggleDisplayFilter = analyseToggleDisplayFilter;
+
 function analyseFilter(){
   if(!anData){alert('Aucune donnée');return;}
   const type=prompt('Type de filtre:\n  ph → Passe-Haut\n  pb → Passe-Bas\n  bp → Passe-Bande\n\nEntrez ph, pb ou bp :','ph');
@@ -4021,11 +4243,14 @@ function _anRunFilterAsync(t, f1, f2) {
 }
 
 function analyseFilterReset(){
+  // Reset manuel → revient au filtre AAF d'affichage (si ON), sinon brut.
   anDataDisplay=null;anDataDisplayB=null;anFilterInfo='';
   anMag=null;anMagVel=null;anMagDisp=null;
   anMagB=null;anMagVelB=null;anMagDispB=null;
   _anInvalidateTimeIntegrated();
-  _anUpdateFilterLabel();anCursorX=-1;analyseDraw();
+  _anUpdateFilterLabel();anCursorX=-1;
+  if (anDispFilterOn) _anApplyDisplayFilter(true);
+  else { _anSyncDispFilterBtn(); analyseDraw(); }
 }
 
 function _anUpdateFilterLabel(){
@@ -4081,3 +4306,228 @@ function applyFilter(sig,fs,type,f1,f2){
   for(let i=0;i<n;i++) out[i]-=mean;
   return out;
 }
+
+// ============================================================
+// MESURES TEST — pic dominant + log CSV copiable
+// ============================================================
+const AN_MEAS_CSV_HDR =
+  'date;sonde;mode_fs;plage_g;f_gen_Hz;F_mesure;f_pic_Hz;ampl_pic;unit;tops_Hz;remarque';
+
+function _anMeasProbeTag() {
+  if (typeof ProbeMode !== 'undefined' && ProbeMode.isSet()) {
+    const m = ProbeMode.get();
+    if (m === 'A' || m === 'B') return m;
+    if (m === 'AB') return 'AB';
+  }
+  return 'A';
+}
+
+function _anActiveMagForPeak() {
+  if (!anData) return null;
+  if (anMode === 'demod' && anDemodResult && anDemodResult.amps) {
+    return { kind: 'demod', amps: anDemodResult.amps, freqsRpm: anDemodResult.freqsRpm || null };
+  }
+  _anEnsureFftA();
+  _anEnsureFftB();
+  const magA = _anPickMag(anMag, anMagVel, anMagDisp);
+  const magB = _anPickMag(anMagB, anMagVelB, anMagDispB);
+  const mag = (_anVisA() && magA) ? magA : ((_anVisB() && magB) ? magB : magA);
+  if (!mag) return null;
+  return { kind: 'fft', mag: mag };
+}
+
+/** Pics locaux (voisinage ±2), triés par amplitude — pour détecter un alias. */
+function _anTopLocalPeaks(mag, maxCount, minBin, maxBin) {
+  const lo = Math.max(2, minBin | 0);
+  const hi = Math.min(mag.length - 3, maxBin | 0);
+  if (hi <= lo) return [];
+  let floor = 0;
+  for (let i = lo; i <= hi; i++) if (mag[i] > floor) floor = mag[i];
+  floor *= 0.03; // ignore < 3 % du max
+  const peaks = [];
+  for (let i = lo; i <= hi; i++) {
+    const v = mag[i];
+    if (v < floor) continue;
+    if (v >= mag[i - 1] && v >= mag[i + 1] && v >= mag[i - 2] && v >= mag[i + 2]) {
+      peaks.push({ bin: i, amp: v });
+    }
+  }
+  peaks.sort(function (a, b) { return b.amp - a.amp; });
+  return peaks.slice(0, maxCount || 5);
+}
+
+function _anPeakReadout() {
+  const pack = _anActiveMagForPeak();
+  if (!pack) return null;
+  const fs = anP && anP.fs ? anP.fs : 0;
+  if (!fs) return null;
+
+  if (pack.kind === 'demod') {
+    const amps = pack.amps;
+    let best = 0, bestA = -1;
+    for (let i = 1; i < amps.length; i++) {
+      if (amps[i] > bestA) { bestA = amps[i]; best = i; }
+    }
+    const hz = pack.freqsRpm && pack.freqsRpm[best] != null
+      ? pack.freqsRpm[best] / 60
+      : best * (fs / (amps.length * 2));
+    return {
+      hz: hz,
+      rpm: hz * 60,
+      amp: _anAmpFromPeak(bestA),
+      ampRaw: bestA,
+      unit: 'g',
+      tops: [],
+      mode: 'demod'
+    };
+  }
+
+  const mag = pack.mag;
+  const nFFT = mag.length * 2;
+  const df = fs / nFFT;
+  const maxB = Math.min(mag.length - 1, Math.floor((fs / 2) / df));
+  const tops = _anTopLocalPeaks(mag, 5, 1, maxB);
+  if (!tops.length) {
+    const b = fftPeakBin(mag, maxB, 1);
+    if (b < 1) return null;
+    tops.push({ bin: b, amp: mag[b] });
+  }
+  const dom = tops[0];
+  return {
+    hz: dom.bin * df,
+    rpm: dom.bin * df * 60,
+    amp: _anAmpFromPeak(dom.amp),
+    ampRaw: dom.amp,
+    unit: _anUnitShort(),
+    tops: tops.map(function (p) {
+      return { hz: p.bin * df, amp: _anAmpFromPeak(p.amp) };
+    }),
+    mode: 'fft',
+    bin: dom.bin,
+    rpmPB: df * 60
+  };
+}
+
+function analyseGotoDominantPeak() {
+  if (!anData) { alert('Aucune donnée'); return; }
+  if (anMode !== 'fft' && anMode !== 'demod') {
+    analyseSetView('fft');
+  }
+  const r = _anPeakReadout();
+  if (!r) { alert('Pas de pic trouvé'); return; }
+
+  const canvas = document.getElementById('an-canvas');
+  if (!canvas) return;
+  const P = APAD;
+  const pW = canvas.width - P.l - P.r;
+  if (pW <= 0) return;
+
+  // Si le pic est hors zoom, recentrer un peu autour
+  const rpm = r.rpm;
+  const span = anZMax - anZMin;
+  if (span > 0 && (rpm < anZMin || rpm > anZMax)) {
+    const half = Math.max(span * 0.35, r.rpmPB ? r.rpmPB * 40 : 600);
+    anZMin = Math.max(0, rpm - half);
+    anZMax = Math.min(_anMaxVal(), rpm + half);
+    if (anZMax <= anZMin) { anZMin = 0; anZMax = _anMaxVal(); }
+  }
+  const span2 = anZMax - anZMin;
+  anCursorX = P.l + ((rpm - anZMin) / span2) * pW;
+  anCursorX = Math.max(P.l, Math.min(P.l + pW, anCursorX));
+  analyseDraw();
+  anUpdateStats();
+
+  const msg = 'Pic ' + r.hz.toFixed(1) + ' Hz  ' +
+    r.amp.toFixed(_anAmpDec()) + ' ' + r.unit +
+    (r.tops && r.tops.length > 1
+      ? '  | tops: ' + r.tops.slice(0, 5).map(function (t) {
+          return t.hz.toFixed(0);
+        }).join(', ')
+      : '');
+  if (typeof termAddLine === 'function') termAddLine('[mesure] ' + msg, 'sys');
+}
+
+function _anMeasLogEl() {
+  return document.getElementById('an-meas-log');
+}
+
+function analyseLogMeasure() {
+  if (!anData) { alert('Aucune donnée'); return; }
+  if (anMode !== 'fft' && anMode !== 'demod') {
+    analyseSetView('fft');
+  }
+  const r = _anPeakReadout();
+  if (!r) { alert('Pas de pic trouvé'); return; }
+
+  // Place aussi le curseur (même geste que → Pic)
+  analyseGotoDominantPeak();
+
+  const elFgen = document.getElementById('an-meas-fgen');
+  const elNote = document.getElementById('an-meas-note');
+  const fgen = elFgen && elFgen.value !== '' ? String(elFgen.value).trim() : '';
+  const note = elNote && elNote.value ? String(elNote.value).trim().replace(/;/g, ',') : '';
+  const now = new Date();
+  const date = now.toISOString().slice(0, 19).replace('T', ' ');
+  const modeFs = anP && anP.fs ? _anNominalFs(anP.fs) : '';
+  const g = anP && anP.g != null ? anP.g : '';
+  const tops = (r.tops || []).map(function (t) {
+    return t.hz.toFixed(1) + '@' + t.amp.toFixed(_anAmpDec());
+  }).join('|');
+
+  const line = [
+    date,
+    _anMeasProbeTag(),
+    modeFs,
+    g,
+    fgen,
+    (anP && anP.fs ? Number(anP.fs).toFixed(2) : ''),
+    r.hz.toFixed(2),
+    r.amp.toFixed(_anAmpDec()),
+    r.unit,
+    tops,
+    note
+  ].join(';');
+
+  const ta = _anMeasLogEl();
+  if (ta) {
+    if (!ta.value || ta.value.indexOf(AN_MEAS_CSV_HDR) !== 0) {
+      ta.value = AN_MEAS_CSV_HDR + '\n' + line + '\n';
+    } else {
+      ta.value = ta.value.replace(/\s*$/, '') + '\n' + line + '\n';
+    }
+    ta.scrollTop = ta.scrollHeight;
+  }
+  if (typeof termAddLine === 'function') {
+    termAddLine('[log] ' + line, 'sys');
+  }
+}
+
+function analyseCopyMeasLog() {
+  const ta = _anMeasLogEl();
+  if (!ta || !ta.value) { alert('Log vide'); return; }
+  const text = ta.value;
+  function ok() {
+    if (typeof termAddLine === 'function') termAddLine('[log] copié', 'ok');
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(ok).catch(function () {
+      ta.focus(); ta.select();
+      try { document.execCommand('copy'); ok(); }
+      catch (e) { alert('Sélectionne le texte et copie manuellement'); }
+    });
+  } else {
+    ta.focus(); ta.select();
+    try { document.execCommand('copy'); ok(); }
+    catch (e) { alert('Sélectionne le texte et copie manuellement'); }
+  }
+}
+
+function analyseClearMeasLog() {
+  const ta = _anMeasLogEl();
+  if (ta) ta.value = '';
+}
+
+window.analyseGotoDominantPeak = analyseGotoDominantPeak;
+window.analyseLogMeasure = analyseLogMeasure;
+window.analyseCopyMeasLog = analyseCopyMeasLog;
+window.analyseClearMeasLog = analyseClearMeasLog;

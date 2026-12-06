@@ -2,6 +2,11 @@
   "app.title": "ESP32 Analyser",
   "app.short": "Analyser",
 
+  "legal.title": "Warning — rotating equipment",
+  "legal.body": "<p>This device and application are <b>aids for vibration analysis and balancing</b> of rotating machinery. They are <b>not safety devices</b>, and not certified protection, emergency-stop, or monitoring systems.</p><p>Rotating machinery poses serious hazards (ejected parts, contact with moving elements, unbalance, failure). Users must follow site safety rules, guards, lockout/tagout procedures, and wear appropriate PPE. Only competent personnel may operate on the machine.</p><p>Displayed measurements, calculations, and suggestions (including correction masses) are <b>indicative only</b>. Their interpretation, validation, and implementation are <b>solely the operator’s responsibility</b> and, where applicable, a qualified engineer. They do not replace applicable standards, codes, or professional judgment.</p><p>To the fullest extent permitted by law, the manufacturer and developers disclaim liability for personal injury or property or other damages arising from use, misuse, or inability to use this equipment or its results.</p><p>By continuing, you confirm that you have read and understood this warning and agree to use the tool at your own risk.</p>",
+  "legal.check": "I have read and accept this warning",
+  "legal.accept": "Continue",
+
   "tab.term": "Terminal",
   "tab.analyse": "Analyse",
   "tab.bode": "Bode",
@@ -108,6 +113,8 @@
   "menu.g.auto.sub": "Detect",
   "menu.g.bump": "Bump",
   "menu.fs.max": "{hz} max",
+  "menu.fs.fmaxLabel": "Fmax {hz}",
+  "menu.fs.demod": "Demodulation",
   "menu.fs.read": "read {sec}",
 
   "fft.waiting": "Waiting...",

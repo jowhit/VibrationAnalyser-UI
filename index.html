@@ -20,7 +20,7 @@
   })();
 </script>
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=135">
+<link rel="stylesheet" href="style.css?v=140">
 <link rel="manifest" id="app-manifest" href="manifest.json">
 <script>
   // Bump à chaque release UI — invalide l'ancien « Compris »
@@ -223,6 +223,27 @@
 </head>
 <body>
 
+<!-- Avertissement légal machines tournantes — bloquant jusqu'à acceptation -->
+<div id="legal-disclaimer" class="legal-overlay" role="dialog" aria-modal="true"
+     aria-labelledby="legal-title" style="display:none">
+  <div class="legal-card">
+    <h1 id="legal-title" data-i18n="legal.title">Avertissement — équipements rotatifs</h1>
+    <div class="legal-body" data-i18n-html="legal.body">
+      <p>Cet appareil et cette application sont des <b>outils d’aide à l’analyse vibratoire et à l’équilibrage</b> de machines tournantes. Ils ne constituent <b>pas un dispositif de sécurité</b>, ni un système de protection, d’arrêt d’urgence ou de surveillance certifié.</p>
+      <p>Les machines tournantes présentent des risques graves (éjection de pièces, contact avec des éléments en mouvement, déséquilibre, rupture). L’utilisateur doit respecter les règles de sécurité du site, les protecteurs, les procédures de consignation et porter les EPI appropriés. Seul du personnel compétent doit intervenir.</p>
+      <p>Les mesures, calculs et suggestions affichés (y compris masses de correction) sont fournis <b>à titre indicatif</b>. Leur interprétation, validation et mise en œuvre relèvent <b>exclusivement de la responsabilité de l’opérateur</b> et, le cas échéant, d’un ingénieur qualifié. Ils ne remplacent pas les normes, codes ou expertises applicables.</p>
+      <p>Dans les limites permises par la loi, le fabricant et les développeurs déclinent toute responsabilité pour les dommages corporels, matériels ou immatériels résultant de l’utilisation, de la mauvaise utilisation ou de l’impossibilité d’utiliser cet équipement ou ses résultats.</p>
+      <p>En poursuivant, vous confirmez avoir lu et compris cet avertissement et accepter d’utiliser l’outil à vos propres risques.</p>
+    </div>
+    <label class="legal-check">
+      <input type="checkbox" id="legal-check">
+      <span data-i18n="legal.check">J’ai lu et j’accepte cet avertissement</span>
+    </label>
+    <button type="button" id="legal-accept" class="legal-accept" disabled
+            data-i18n="legal.accept" onclick="acceptLegalDisclaimer()">Continuer</button>
+  </div>
+</div>
+
 <div id="pwa-install" style="display:none;background:#10243d;color:#d6e8ff;padding:10px 12px;font-size:14px;border-bottom:1px solid #2a4a6a">
   <b data-i18n="pwa.title">Installer l'application (Android)</b>
   <p style="margin:8px 0" data-i18n-html="pwa.body">
@@ -381,7 +402,10 @@
           <button id="btn-an-vis-b" class="ham-vis-btn active" onclick="analyseToggleVis('B')">👁 B</button>
           <button id="btn-an-vis-tach" class="ham-vis-btn active" onclick="analyseToggleVis('tach')"
                   title="Marqueurs 1X tach (temporel + FFT)">1X</button>
-          <button onclick="analyseFilter()" data-i18n="an.filter">Filtre</button>
+          <button type="button" id="btn-an-disp-filt" class="ham-vis-btn active"
+                  onclick="analyseToggleDisplayFilter()"
+                  title="ON = passe-bas AAF (Fmax). OFF = spectre jusqu'à Fs/2">Filtre ON</button>
+          <button onclick="analyseFilter()" data-i18n="an.filter" title="Filtre manuel (PH/PB/BP)">Filtre…</button>
           <button id="btn-an-reset" onclick="analyseFilterReset()" style="display:none">✗ Reset</button>
           <button id="btn-an-fft-sel" onclick="analyseFFTSel()" style="display:none">FFT Sél</button>
           <button id="btn-an-sel-clear" onclick="analyseSelClear()" style="display:none">✗ Sél</button>
@@ -397,6 +421,29 @@
                   onclick="anSetAmpMetric('pp')">P-P</button>
         </div>
         <p class="ham-hint">Courbe temporelle = instantané. Stats / FFT / curseur suivent RMS, Peak (0-p) ou P-P.</p>
+        <div class="ham-divider"></div>
+        <div class="ham-title">MESURES TEST</div>
+        <div class="ham-row">
+          <button type="button" id="btn-an-goto-peak" onclick="analyseGotoDominantPeak()"
+                  title="Place le curseur sur le pic FFT le plus fort">→ Pic</button>
+          <button type="button" id="btn-an-log-peak" onclick="analyseLogMeasure()"
+                  title="Ajoute une ligne CSV (pic + tops) dans le log">Log</button>
+          <button type="button" onclick="analyseCopyMeasLog()" title="Copie tout le log">Copier</button>
+          <button type="button" onclick="analyseClearMeasLog()" title="Efface le log">Effacer</button>
+        </div>
+        <div class="ham-cursor-fields">
+          <div class="ham-field ham-field-col">
+            <label for="an-meas-fgen">f générateur (Hz)</label>
+            <input id="an-meas-fgen" type="number" min="0" step="1" placeholder="ex: 12000">
+          </div>
+          <div class="ham-field ham-field-col" style="flex:1; min-width:120px;">
+            <label for="an-meas-note">Remarque</label>
+            <input id="an-meas-note" type="text" placeholder="optionnel">
+          </div>
+        </div>
+        <textarea id="an-meas-log" class="ham-meas-log" rows="5" readonly
+                  placeholder="Log CSV — après chaque acquis, FFT → Log"></textarea>
+        <p class="ham-hint">Le Pic en haut = amplitude. Ici → Pic = fréquence dominante. Log = ligne CSV pour coller dans ton tableur.</p>
         <div class="ham-divider"></div>
         <div class="ham-title" data-i18n="an.fftCursors">CURSEURS FFT</div>
         <div class="ham-row" style="gap:0;">
@@ -1031,7 +1078,7 @@
               <button type="button" class="bal-btn bal-mode-toggle bal-mode-toggle--active" data-bal-win="16">16</button>
               <button type="button" class="bal-btn bal-mode-toggle" data-bal-win="32">32</button>
             </div>
-            <div class="bal-more-stamp" id="bal-build-stamp" title="Version UI">v135</div>
+            <div class="bal-more-stamp" id="bal-build-stamp" title="Version UI">v136</div>
           </div>
         </div>
         <button id="btn-bal-run" class="bal-btn bal-btn-run" disabled>&#9654; Démarrer</button>
@@ -1124,24 +1171,24 @@
 
 </div><!-- #main -->
 
-<script src="i18n.js?v=135"></script>
-<script src="terminal.js?v=135"></script>
-<script src="fft.js?v=135"></script>
-<script src="fft-session.js?v=135"></script>
+<script src="i18n.js?v=140"></script>
+<script src="terminal.js?v=136"></script>
+<script src="fft.js?v=136"></script>
+<script src="fft-session.js?v=136"></script>
 <script src="demod.js?v=16"></script>
-<script src="analyse.js?v=135"></script>
-<script src="anal-session.js?v=135"></script>
-<script src="bump-session.js?v=135"></script>
-<script src="calc.js?v=135"></script>
-<script src="balance.js?v=135"></script>
+<script src="analyse.js?v=139"></script>
+<script src="anal-session.js?v=139"></script>
+<script src="bump-session.js?v=136"></script>
+<script src="calc.js?v=136"></script>
+<script src="balance.js?v=136"></script>
 <script src="balance-session.js?v=70"></script>
-<script src="harmonic.js?v=135"></script>
-<script src="phase-session.js?v=135"></script>
-<script src="bode.js?v=135"></script>
-<script src="bode-session.js?v=135"></script>
-<script src="sync.js?v=135"></script>
-<script src="sync-session.js?v=135"></script>
-<script src="menu.js?v=135"></script>
-<script src="app.js?v=135"></script>
+<script src="harmonic.js?v=136"></script>
+<script src="phase-session.js?v=136"></script>
+<script src="bode.js?v=136"></script>
+<script src="bode-session.js?v=136"></script>
+<script src="sync.js?v=136"></script>
+<script src="sync-session.js?v=136"></script>
+<script src="menu.js?v=138"></script>
+<script src="app.js?v=141"></script>
 </body>
 </html>

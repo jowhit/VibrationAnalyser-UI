@@ -1515,6 +1515,7 @@ function handleTextB(raw) {
       return;
     }
     if (line.startsWith('ACQ_PROGRESS=')) {
+      if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
       // Mono B : B est la sonde primaire → appliquer le cadran (comme A)
       // Duo : A pilote déjà — ignorer le doublon B
       if (typeof ProbeMode !== 'undefined' && ProbeMode.isMonoB() &&
@@ -1522,6 +1523,9 @@ function handleTextB(raw) {
         acqShowProgress(line.slice(13));
       }
       return;
+    }
+    if (line.indexOf('Acquisition en cours') >= 0) {
+      if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
     }
     if (line.startsWith('BUMP_STATUS=')) {
       if (typeof bumpSetStatus === 'function') {
@@ -2418,8 +2422,13 @@ function handleText(raw) {
 
     // ── ACQ_PROGRESS → compte à rebours acquisition ───────────
     if (line.startsWith('ACQ_PROGRESS=')) {
+      if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
       if (typeof acqShowProgress === 'function') acqShowProgress(line.slice(13));
       return;
+    }
+    // Capture longue (1 kHz) : hold même si ACQ_PROGRESS raté / vieux UI
+    if (line.indexOf('Acquisition en cours') >= 0) {
+      if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
     }
 
     // ── LIVE_FFT_BLOC → Live FFT ──────────────────────────────
@@ -2869,8 +2878,48 @@ window.clearVaSession = clearVaSession;
 
 window.addEventListener('resize', () => { fftDraw(); analyseDraw(); });
 
+/** Avertissement légal machines tournantes — bloquant (option A). Bump = forcer relecture. */
+const LEGAL_DISCLAIMER_VER = '1';
+function _legalKey() { return 'va_disclaimer_v' + LEGAL_DISCLAIMER_VER; }
+function legalDisclaimerAccepted() {
+  try { return localStorage.getItem(_legalKey()) === '1'; } catch (e) { return false; }
+}
+function initLegalDisclaimer() {
+  const ov = document.getElementById('legal-disclaimer');
+  const chk = document.getElementById('legal-check');
+  const btn = document.getElementById('legal-accept');
+  if (!ov) return;
+  if (typeof I18n !== 'undefined' && I18n.applyDom) I18n.applyDom(ov);
+  if (typeof I18n !== 'undefined' && I18n.onChange && !window._legalI18nHooked) {
+    window._legalI18nHooked = true;
+    I18n.onChange(function () {
+      const el = document.getElementById('legal-disclaimer');
+      if (el && typeof I18n.applyDom === 'function') I18n.applyDom(el);
+    });
+  }
+  if (legalDisclaimerAccepted()) {
+    ov.style.display = 'none';
+    return;
+  }
+  ov.style.display = 'flex';
+  if (chk && btn) {
+    btn.disabled = !chk.checked;
+    chk.onchange = function () { btn.disabled = !chk.checked; };
+  }
+}
+function acceptLegalDisclaimer() {
+  const chk = document.getElementById('legal-check');
+  if (chk && !chk.checked) return;
+  try { localStorage.setItem(_legalKey(), '1'); } catch (e) {}
+  const ov = document.getElementById('legal-disclaimer');
+  if (ov) ov.style.display = 'none';
+}
+window.acceptLegalDisclaimer = acceptLegalDisclaimer;
+window.initLegalDisclaimer = initLegalDisclaimer;
+
 document.addEventListener('DOMContentLoaded', () => {
   const boot = function () {
+    initLegalDisclaimer();
     syncHostFromPage();
     updateConnStatus();
     if (typeof anAdoptModulePages === 'function') anAdoptModulePages();

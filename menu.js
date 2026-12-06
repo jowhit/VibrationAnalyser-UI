@@ -24,9 +24,15 @@ const MenuModule = (() => {
   let _selectedG = null;
   let _container = null;
 
+  const TEMPO_BUFFER_SAMPLES = 45000;
   const BUMP_BUFFER_SAMPLES = 45000;
   const BODE_BUFFER_SAMPLES = 45000;
   const SYNC_BUFFER_SAMPLES = 45000;
+
+  function _tempoReadSec(fsHz) {
+    const s = TEMPO_BUFFER_SAMPLES / fsHz;
+    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1).replace('.', ',') + ' s');
+  }
 
   function _tt(key, vars) {
     return (typeof t === 'function') ? t(key, vars) : key;
@@ -198,14 +204,14 @@ const MenuModule = (() => {
         { label: _tt('menu.g.auto'), sub: _tt('menu.g.auto.sub'), key: 'auto', cmd: ' ', accent: true },
       ];
 
+      // Libellés = usage (Fmax théorie AAF / démod) + durée, pas le Fs ODR (évite confusion Nyquist).
       case L.FS: return [
-        { label: '1 000 Hz',  sub: _tt('menu.fs.max', { hz: '500 Hz' }),  key: 'fs1',  cmd: '1'  },
-        { label: '2 000 Hz',  sub: _tt('menu.fs.max', { hz: '1 kHz' }),   key: 'fs2',  cmd: '2'  },
-        { label: '4 000 Hz',  sub: _tt('menu.fs.max', { hz: '2 kHz' }),   key: 'fs4',  cmd: '4'  },
-        { label: '8 000 Hz',  sub: _tt('menu.fs.max', { hz: '4 kHz' }),   key: 'fs8',  cmd: '8'  },
-        { label: '16 000 Hz', sub: '8 kHz ⭐',                             key: 'fs16', cmd: '16', accent: true },
-        { label: '24 000 Hz', sub: _tt('menu.fs.max', { hz: '12 kHz' }),  key: 'fs24', cmd: '24' },
-        { label: '32 000 Hz', sub: _tt('menu.fs.max', { hz: '16 kHz' }),  key: 'fs32', cmd: '32' },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '400 Hz' }),  sub: _tempoReadSec(1000),  key: 'fs1',  cmd: '1'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '800 Hz' }),  sub: _tempoReadSec(2000),  key: 'fs2',  cmd: '2'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '1,6 kHz' }), sub: _tempoReadSec(4000),  key: 'fs4',  cmd: '4'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '3 kHz' }),   sub: _tempoReadSec(8000),  key: 'fs8',  cmd: '8'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '4 kHz' }),   sub: _tempoReadSec(16000) + ' ⭐', key: 'fs16', cmd: '16', accent: true },
+        { label: _tt('menu.fs.demod'), sub: _tempoReadSec(32000), key: 'fs32', cmd: '32' },
       ];
 
       case L.BUMP_G: return [
@@ -450,6 +456,11 @@ const MenuModule = (() => {
             if (typeof AnalSession !== 'undefined' && AnalSession.syncUi) {
               AnalSession.syncUi();
             }
+            // Retour du menu à la racine seulement une fois l'onglet Analyse affiché
+            // (sinon le menu recule d'une page pendant l'attente du NAV_ACK).
+            _path = [];
+            _selectedG = null;
+            _render(L.ROOT);
           }, 300);
         };
         // Duo : même chemin que Bump (A+B NAV_ACK) — évite Start sans B armé
@@ -472,10 +483,6 @@ const MenuModule = (() => {
           _send('WS_GOTO=ANAL_TEMP\n');
           setTimeout(_tempoReady, 500);
         }
-
-        _path = [];
-        _selectedG = null;
-        _render(L.ROOT);
         break;
       }
 
@@ -490,6 +497,7 @@ const MenuModule = (() => {
           setTimeout(() => {
             if (typeof showTab === 'function') showTab('analyse');
             else if (_switchTab) _switchTab('analyse');
+            _resetToRoot();  // menu à la racine seulement une fois l'onglet affiché
           }, 50);
         };
         if (typeof DualSession !== 'undefined') {
@@ -507,9 +515,6 @@ const MenuModule = (() => {
           _send(cmd + '\n');
           setTimeout(bumpReady, 250);
         }
-        _path = [];
-        _selectedG = null;
-        _render(L.ROOT);
         break;
       }
 
@@ -526,6 +531,7 @@ const MenuModule = (() => {
           } else if (typeof showTab === 'function') {
             showTab('bode');
           }
+          _resetToRoot();  // menu à la racine seulement une fois la page Bode affichée
         };
         if (typeof DualSession !== 'undefined' && DualSession.available &&
             DualSession.available() && DualSession.startModule) {
@@ -540,9 +546,6 @@ const MenuModule = (() => {
           _send(cmd + '\n');
           setTimeout(bodeReady, 300);
         }
-        _path = [];
-        _selectedG = null;
-        _render(L.ROOT);
         break;
       }
 
@@ -559,6 +562,7 @@ const MenuModule = (() => {
           } else if (typeof showTab === 'function') {
             showTab('sync');
           }
+          _resetToRoot();  // menu à la racine seulement une fois la page Synchrone affichée
         };
         if (typeof DualSession !== 'undefined' && DualSession.available &&
             DualSession.available() && DualSession.startModule) {
@@ -573,12 +577,15 @@ const MenuModule = (() => {
           _send(cmd + '\n');
           setTimeout(syncReady, 300);
         }
-        _path = [];
-        _selectedG = null;
-        _render(L.ROOT);
         break;
       }
     }
+  }
+
+  function _resetToRoot() {
+    _path = [];
+    _selectedG = null;
+    _render(L.ROOT);
   }
 
   function _goBack() {

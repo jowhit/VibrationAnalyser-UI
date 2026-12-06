@@ -2,6 +2,11 @@
   "app.title": "ESP32 Analyseur",
   "app.short": "Analyseur",
 
+  "legal.title": "Avertissement — équipements rotatifs",
+  "legal.body": "<p>Cet appareil et cette application sont des <b>outils d’aide à l’analyse vibratoire et à l’équilibrage</b> de machines tournantes. Ils ne constituent <b>pas un dispositif de sécurité</b>, ni un système de protection, d’arrêt d’urgence ou de surveillance certifié.</p><p>Les machines tournantes présentent des risques graves (éjection de pièces, contact avec des éléments en mouvement, déséquilibre, rupture). L’utilisateur doit respecter les règles de sécurité du site, les protecteurs, les procédures de consignation et porter les EPI appropriés. Seul du personnel compétent doit intervenir.</p><p>Les mesures, calculs et suggestions affichés (y compris masses de correction) sont fournis <b>à titre indicatif</b>. Leur interprétation, validation et mise en œuvre relèvent <b>exclusivement de la responsabilité de l’opérateur</b> et, le cas échéant, d’un ingénieur qualifié. Ils ne remplacent pas les normes, codes ou expertises applicables.</p><p>Dans les limites permises par la loi, le fabricant et les développeurs déclinent toute responsabilité pour les dommages corporels, matériels ou immatériels résultant de l’utilisation, de la mauvaise utilisation ou de l’impossibilité d’utiliser cet équipement ou ses résultats.</p><p>En poursuivant, vous confirmez avoir lu et compris cet avertissement et accepter d’utiliser l’outil à vos propres risques.</p>",
+  "legal.check": "J’ai lu et j’accepte cet avertissement",
+  "legal.accept": "Continuer",
+
   "tab.term": "Terminal",
   "tab.analyse": "Analyse",
   "tab.bode": "Bode",
@@ -108,6 +113,8 @@
   "menu.g.auto.sub": "Détection",
   "menu.g.bump": "Bump",
   "menu.fs.max": "{hz} max",
+  "menu.fs.fmaxLabel": "Fmax {hz}",
+  "menu.fs.demod": "Démodulation",
   "menu.fs.read": "lecture {sec}",
 
   "fft.waiting": "En attente...",

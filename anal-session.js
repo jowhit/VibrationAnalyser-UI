@@ -147,9 +147,19 @@ const AnalSession = (() => {
     _clearTimer();
     _log('[TEMPO] !! ' + msg);
     if (typeof acqHideProgress === 'function') acqHideProgress();
+    else if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(false);
     _setState(S.ERROR);
     _dual = false;
     _timer = setTimeout(function () { reset(true); }, 50);
+  }
+
+  function _capTimeoutMs() {
+    // 45000 samples / fs + marge transfert / WiFi (1 kHz ≈ 45 s → > 25 s heartbeat)
+    const fsHz = (parseInt(String(_fs).trim(), 10) < 100)
+      ? parseInt(String(_fs).trim(), 10) * 1000
+      : (parseInt(String(_fs).trim(), 10) || 16000);
+    const acqMs = Math.round(45000 * 1000 / Math.max(1, fsHz));
+    return Math.max(60000, acqMs + 45000);
   }
 
   function _fireNow() {
@@ -159,6 +169,7 @@ const AnalSession = (() => {
     _capB = false;
     _setState(S.ACQUIRING);
     _log('[DOUBLE] FIRE A+B (capture sync)');
+    if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
     // B puis A : A est souvent le plus réactif WiFi — réduit l'écart de départ
     if (typeof DualSession !== 'undefined' && DualSession.sendBoth) {
       if (typeof wsSendB === 'function') wsSendB('ANAL_FIRE');
@@ -168,7 +179,7 @@ const AnalSession = (() => {
     }
     _timer = setTimeout(function () {
       abort('timeout capture (pas de CAP_OK) — firmware à jour sur A et B ?');
-    }, 60000);
+    }, _capTimeoutMs());
   }
 
   function _sendBoth() {
@@ -230,6 +241,7 @@ const AnalSession = (() => {
 
     if (!_dual) {
       _setState(S.ACQUIRING);
+      if (typeof _acqHoldHeartbeat === 'function') _acqHoldHeartbeat(true);
       if (typeof wsSend === 'function') wsSend('ANAL_START ' + params);
       if (typeof acqStartTemporal === 'function') {
         acqStartTemporal({
