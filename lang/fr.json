@@ -75,6 +75,8 @@
   "menu.probeAB.off": "A et B requis",
   "menu.conn": "🔌 Connexion",
   "menu.conn.sub": "IP · reset · langue · log",
+  "menu.usb": "Installer USB",
+  "menu.usb.sub": "Chrome ou Edge · boîtier A ou B",
   "menu.scan": "🔍 Chercher ESP",
   "menu.scan.sub": "Scan hotspot (IP DHCP)",
   "menu.scanCancel": "⏹ Annuler",

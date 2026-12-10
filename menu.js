@@ -164,6 +164,7 @@ const MenuModule = (() => {
         const lang = (typeof I18n !== 'undefined' && I18n.getLang) ? I18n.getLang().toUpperCase() : 'FR';
         return [
           { label: _tt('menu.scan'), sub: _tt('menu.scan.sub'), key: 'conn_scan', accent: true },
+          { label: _tt('menu.usb'), sub: _tt('menu.usb.sub'), key: 'conn_usb' },
           { label: _tt('menu.espA'), sub: aHost, key: 'conn_a' },
           { label: _tt('menu.espB'), sub: bHost, key: 'conn_b' },
           { label: _tt('menu.lang'), sub: lang + ' · ' + _tt('menu.lang.sub'), key: 'conn_lang' },
@@ -301,6 +302,13 @@ const MenuModule = (() => {
             if (_level === L.CONN) _render(L.CONN);
           });
           _render(L.CONN);
+          break;
+        }
+        if (btn.key === 'conn_usb') {
+          var usbUrl = /github\.io$/i.test(location.hostname)
+            ? 'install.html'
+            : 'https://jowhit.github.io/VibrationAnalyser-UI/install.html';
+          window.open(usbUrl, '_blank');
           break;
         }
         if (btn.key === 'conn_lang') {

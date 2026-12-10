@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installer le boîtier — Analyseur</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #12121f;
+    color: #e8e8f0;
+    line-height: 1.45;
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 28px 18px 48px;
+  }
+  h1 { font-size: 22px; margin: 0 0 8px; color: #fff; }
+  p { margin: 0 0 12px; color: #c8c8d8; font-size: 14px; }
+  .note {
+    background: #1a1a2e;
+    border: 1px solid #3a3a5a;
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin: 16px 0;
+    font-size: 13px;
+  }
+  .note b { color: #ffcc66; }
+  .actions { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; }
+  .card {
+    flex: 1 1 220px;
+    background: #1a1a2e;
+    border: 1px solid #3a3a5a;
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .card h2 { margin: 0 0 8px; font-size: 16px; }
+  .card p { font-size: 13px; }
+  esp-web-install-button { display: inline-block; margin-top: 8px; }
+  #browser-warn {
+    display: none;
+    background: #3d2a00;
+    color: #ffd080;
+    border: 1px solid #665500;
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  a { color: #7eb6ff; }
+  code { font-size: 12px; }
+</style>
+<script type="module" src="vendor/esp-web-tools/install-button.js"></script>
+</head>
+<body>
+<main>
+  <h1>Installer le firmware par USB</h1>
+  <p>Branche un seul boîtier, puis choisis A ou B selon l’étiquette. Chrome ou Edge, sur cette page HTTPS.</p>
+
+  <div id="browser-warn">
+    L’installation USB fonctionne seulement dans <b>Google Chrome</b> ou <b>Microsoft Edge</b>.
+    Ouvre <code>https://jowhit.github.io/VibrationAnalyser-UI/install.html</code> dans l’un de ces navigateurs.
+  </div>
+
+  <div class="note">
+    <b>WiFi conservé.</b> Si la case « Erase device » apparaît, laisse-la décochée : le WiFi enregistré reste en mémoire.
+    Une puce neuve reçoit aussi le bootloader et la table de partitions.
+  </div>
+
+  <div class="actions">
+    <div class="card">
+      <h2>Boîtier A</h2>
+      <p>Firmware A, interface LittleFS.</p>
+      <esp-web-install-button id="install-a" manifest="firmware/manifest-a.json">
+        <button slot="activate">Installer boîtier A</button>
+        <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
+        <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+      </esp-web-install-button>
+    </div>
+    <div class="card">
+      <h2>Boîtier B</h2>
+      <p>Firmware B (axe inversé), interface LittleFS.</p>
+      <esp-web-install-button id="install-b" manifest="firmware/manifest-b.json">
+        <button slot="activate">Installer boîtier B</button>
+        <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
+        <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+      </esp-web-install-button>
+    </div>
+  </div>
+
+  <p style="margin-top:22px"><a href="./">Retour à l’application</a></p>
+</main>
+<script>
+  (function () {
+    var ua = navigator.userAgent || '';
+    var chromeOrEdge = /Edg\//.test(ua) || (/Chrome\//.test(ua) && !/Edg\//.test(ua) && !/OPR\//.test(ua) && !/Brave/i.test(ua));
+    var serial = 'serial' in navigator;
+    if (!chromeOrEdge || !serial) {
+      document.getElementById('browser-warn').style.display = 'block';
+    }
+  })();
+</script>
+</body>
+</html>
