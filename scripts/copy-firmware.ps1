@@ -12,6 +12,7 @@ $map = @(
   @{ Src = ".pio\build\esp_a\firmware.bin"; Dst = "firmware_a.bin" },
   @{ Src = ".pio\build\esp_b\firmware.bin"; Dst = "firmware_b.bin" },
   @{ Src = ".pio\build\esp_a\littlefs.bin"; Dst = "littlefs.bin" },
+  # littlefs.bin est commun aux boîtiers A et B (offset 0x1F0000).
   @{ Src = ".pio\build\esp_a\bootloader.bin"; Dst = "bootloader.bin" },
   @{ Src = ".pio\build\esp_a\partitions.bin"; Dst = "partitions.bin" }
 )

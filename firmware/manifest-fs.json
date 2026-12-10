@@ -1,0 +1,14 @@
+{
+  "name": "VibrationAnalyser LittleFS",
+  "version": "2026.12.10",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "littlefs.bin", "offset": 2031616 }
+      ]
+    }
+  ]
+}

@@ -68,6 +68,17 @@
   <div class="note">
     <b>WiFi conservé.</b> Si la case « Erase device » apparaît, laisse-la décochée : le WiFi enregistré reste en mémoire.
     Une puce neuve reçoit aussi le bootloader et la table de partitions.
+    L’interface LittleFS est la même pour A et B. Le bouton ci-dessous la réécrit seule, sans toucher au firmware ni au WiFi.
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Interface LittleFS</h2>
+    <p>Met à jour seulement les pages et fichiers de l’interface, à l’adresse 0x1F0000. À utiliser quand le firmware est déjà en place.</p>
+    <esp-web-install-button id="install-fs" manifest="firmware/manifest-fs.json">
+      <button slot="activate">Mettre à jour LittleFS</button>
+      <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
+      <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+    </esp-web-install-button>
   </div>
 
   <div class="actions">
