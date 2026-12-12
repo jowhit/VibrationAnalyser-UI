@@ -66,9 +66,9 @@
   </div>
 
   <div class="note">
-    <b>WiFi conservé.</b> Si la case « Erase device » apparaît, laisse-la décochée : le WiFi enregistré reste en mémoire.
-    Une puce neuve reçoit aussi le bootloader et la table de partitions.
-    L’interface LittleFS est la même pour A et B. Le bouton ci-dessous la réécrit seule, sans toucher au firmware ni au WiFi.
+    <b>WiFi.</b> Si la case « Erase device » apparaît, laisse-la décochée pour garder le WiFi.
+    Une installation complète (A ou B) écrit une image fusionnée (bootloader + partitions + firmware) puis LittleFS.
+    Si tu vois <code>0xffffffff</code> après un effacement, réinstalle avec <b>Installer boîtier A</b> ou <b>B</b> (pas seulement LittleFS).
   </div>
 
   <div class="card" style="margin-top:16px">
