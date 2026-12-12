@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-cache">
-<title>Installer le boîtier — Analyseur</title>
+<title>Install box — Analyser</title>
 <style>
   :root { color-scheme: dark; }
   body {
@@ -30,15 +30,6 @@
     font-size: 13px;
   }
   .note b { color: #ffcc66; }
-  .warn {
-    background: #3d2a00;
-    border: 1px solid #665500;
-    color: #ffd080;
-    border-radius: 8px;
-    padding: 12px 14px;
-    margin: 16px 0;
-    font-size: 13px;
-  }
   .actions { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; }
   .card {
     flex: 1 1 220px;
@@ -63,62 +54,55 @@
   a { color: #7eb6ff; }
   code { font-size: 12px; }
 </style>
-<script type="module" src="vendor/esp-web-tools/install-button.js?v=2"></script>
+<script type="module" src="vendor/esp-web-tools/install-button.js?v=3"></script>
 </head>
 <body>
 <main>
-  <h1>Installer le firmware par USB</h1>
-  <p>Branche un seul boîtier, puis choisis A ou B selon l’étiquette. Chrome ou Edge uniquement.</p>
-  <p style="font-size:12px;opacity:.75">Version installateur : 2026.12.11 — image complète (factory).</p>
+  <h1>Install firmware over USB</h1>
+  <p>Connect one box, then choose A or B matching the label. Chrome or Edge only.</p>
 
   <div id="browser-warn">
-    L’installation USB fonctionne seulement dans <b>Google Chrome</b> ou <b>Microsoft Edge</b>.
-    Ouvre <code>https://jowhit.github.io/VibrationAnalyser-UI/install.html</code> dans l’un de ces navigateurs.
-  </div>
-
-  <div class="warn">
-    <b>Si tu vois <code>0xffffffff</code></b> : la flash a été effacée. Utilise
-    <b>Installer boîtier A</b> ou <b>B</b> (image complète). N’utilise pas « LittleFS seul » tant que le boîtier ne redémarre pas normalement.
-    Ferme le moniteur série PlatformIO avant d’installer. Recharge la page avec Ctrl+F5.
+    USB install works only in <b>Google Chrome</b> or <b>Microsoft Edge</b>.
+    Open <code>https://jowhit.github.io/VibrationAnalyser-UI/install.html</code> in one of those browsers.
   </div>
 
   <div class="note">
-    <b>WiFi.</b> Si la case « Erase device » apparaît, laisse-la décochée pour garder le WiFi, sauf si tu veux repartir à zéro.
-    Les boutons A/B écrivent une seule image (~4 Mo) : bootloader + firmware + interface.
+    <b>Wi‑Fi.</b> If the “Erase device” checkbox appears, leave it unchecked to keep saved Wi‑Fi credentials.
+    The A/B buttons flash a full image: bootloader + firmware + UI.
   </div>
 
   <div class="actions">
     <div class="card">
-      <h2>Boîtier A</h2>
-      <p>Installation complète A (recommandé après erase).</p>
+      <h2>Box A</h2>
+      <p>Full install for box A.</p>
       <esp-web-install-button id="install-a" manifest="firmware/manifest-a.json?v=20261211">
-        <button slot="activate">Installer boîtier A</button>
-        <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
-        <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+        <button slot="activate">Install box A</button>
+        <span slot="unsupported">Unsupported browser. Use Chrome or Edge.</span>
+        <span slot="not-allowed">Open this page over HTTPS (GitHub Pages).</span>
       </esp-web-install-button>
     </div>
     <div class="card">
-      <h2>Boîtier B</h2>
-      <p>Installation complète B (recommandé après erase).</p>
+      <h2>Box B</h2>
+      <p>Full install for box B.</p>
       <esp-web-install-button id="install-b" manifest="firmware/manifest-b.json?v=20261211">
-        <button slot="activate">Installer boîtier B</button>
-        <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
-        <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+        <button slot="activate">Install box B</button>
+        <span slot="unsupported">Unsupported browser. Use Chrome or Edge.</span>
+        <span slot="not-allowed">Open this page over HTTPS (GitHub Pages).</span>
       </esp-web-install-button>
     </div>
   </div>
 
   <div class="card" style="margin-top:16px">
-    <h2>Interface LittleFS seulement</h2>
-    <p>Met à jour uniquement l’UI. À utiliser seulement si le firmware démarre déjà correctement.</p>
+    <h2>LittleFS UI only</h2>
+    <p>Updates the web UI only. Use when the firmware already boots correctly.</p>
     <esp-web-install-button id="install-fs" manifest="firmware/manifest-fs.json?v=20261211">
-      <button slot="activate">Mettre à jour LittleFS</button>
-      <span slot="unsupported">Navigateur non compatible. Utilise Chrome ou Edge.</span>
-      <span slot="not-allowed">Ouvre cette page en HTTPS (GitHub Pages).</span>
+      <button slot="activate">Update LittleFS</button>
+      <span slot="unsupported">Unsupported browser. Use Chrome or Edge.</span>
+      <span slot="not-allowed">Open this page over HTTPS (GitHub Pages).</span>
     </esp-web-install-button>
   </div>
 
-  <p style="margin-top:22px"><a href="./">Retour à l’application</a></p>
+  <p style="margin-top:22px"><a href="./">Back to the app</a></p>
 </main>
 <script>
   (function () {
