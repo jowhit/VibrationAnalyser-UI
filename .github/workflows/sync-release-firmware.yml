@@ -1,0 +1,120 @@
+# When you publish a GitHub Release with these 3 assets:
+#   firmware_a.bin
+#   firmware_b.bin
+#   littlefs.bin
+# this workflow builds the web installer images and updates GitHub Pages (main/firmware/).
+name: Sync release firmware to Pages
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install esptool
+        run: pip install "esptool>=4.8"
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.release.tag_name }}"
+          mkdir -p release-assets
+          gh release download "$TAG" --repo "${{ github.repository }}" \
+            --pattern "firmware_a.bin" \
+            --pattern "firmware_b.bin" \
+            --pattern "littlefs.bin" \
+            --dir release-assets
+          ls -la release-assets
+          test -f release-assets/firmware_a.bin
+          test -f release-assets/firmware_b.bin
+          test -f release-assets/littlefs.bin
+
+      - name: Build factory images for web installer
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          DEST=firmware
+          test -f "$DEST/bootloader.bin"
+          test -f "$DEST/partitions.bin"
+          test -f "$DEST/boot_app0.bin"
+
+          cp release-assets/firmware_a.bin "$DEST/firmware_a.bin"
+          cp release-assets/firmware_b.bin "$DEST/firmware_b.bin"
+          cp release-assets/littlefs.bin "$DEST/littlefs.bin"
+
+          merge_one () {
+            local fw="$1"
+            local out="$2"
+            esptool --chip esp32s3 merge-bin -o "$DEST/$out" \
+              --flash-mode dio --flash-freq 80m --flash-size 4MB \
+              0x0 "$DEST/bootloader.bin" \
+              0x8000 "$DEST/partitions.bin" \
+              0xe000 "$DEST/boot_app0.bin" \
+              0x10000 "$DEST/$fw" \
+              0x1F0000 "$DEST/littlefs.bin"
+          }
+
+          merge_one firmware_a.bin firmware_a_factory.bin
+          merge_one firmware_b.bin firmware_b_factory.bin
+
+          # Keep merged-without-FS for reference / debugging
+          esptool --chip esp32s3 merge-bin -o "$DEST/firmware_a_merged.bin" \
+            --flash-mode dio --flash-freq 80m --flash-size 4MB \
+            0x0 "$DEST/bootloader.bin" \
+            0x8000 "$DEST/partitions.bin" \
+            0xe000 "$DEST/boot_app0.bin" \
+            0x10000 "$DEST/firmware_a.bin"
+          esptool --chip esp32s3 merge-bin -o "$DEST/firmware_b_merged.bin" \
+            --flash-mode dio --flash-freq 80m --flash-size 4MB \
+            0x0 "$DEST/bootloader.bin" \
+            0x8000 "$DEST/partitions.bin" \
+            0xe000 "$DEST/boot_app0.bin" \
+            0x10000 "$DEST/firmware_b.bin"
+
+          VER="${TAG#v}"
+          for f in manifest-a.json manifest-b.json manifest-fs.json; do
+            python - "$DEST/$f" "$VER" <<'PY'
+          import json, sys
+          path, ver = sys.argv[1], sys.argv[2]
+          with open(path, encoding="utf-8") as fh:
+              data = json.load(fh)
+          data["version"] = ver
+          with open(path, "w", encoding="utf-8", newline="\n") as fh:
+              json.dump(data, fh, indent=2)
+              fh.write("\n")
+          PY
+          done
+
+          ls -la "$DEST"
+
+      - name: Commit and push to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add firmware/firmware_a.bin firmware/firmware_b.bin firmware/littlefs.bin \
+            firmware/firmware_a_factory.bin firmware/firmware_b_factory.bin \
+            firmware/firmware_a_merged.bin firmware/firmware_b_merged.bin \
+            firmware/manifest-a.json firmware/manifest-b.json firmware/manifest-fs.json
+          if git diff --staged --quiet; then
+            echo "No firmware changes to commit"
+            exit 0
+          fi
+          git commit -m "Sync firmware from release ${{ github.event.release.tag_name }}"
+          git push origin HEAD:main
