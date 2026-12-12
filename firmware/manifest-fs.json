@@ -1,6 +1,6 @@
 {
   "name": "VibrationAnalyser LittleFS",
-  "version": "2026.12.10",
+  "version": "2026.12.11",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
   "builds": [

@@ -1,14 +1,13 @@
 {
   "name": "VibrationAnalyser B",
-  "version": "2026.12.10",
+  "version": "2026.12.11",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        { "path": "firmware_b_merged.bin", "offset": 0 },
-        { "path": "littlefs.bin", "offset": 2031616 }
+        { "path": "firmware_b_factory.bin", "offset": 0 }
       ]
     }
   ]

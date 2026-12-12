@@ -1,6 +1,4 @@
-﻿# Copie les .bin du projet privé analysis vers firmware/ + crée les images fusionnées
-# pour ESP Web Tools (DIO / 4MB). Sans merge, un « erase » web laisse 0xffffffff.
-#
+﻿# Copie les .bin du projet privé analysis vers firmware/ + images web (merge DIO).
 # Usage, depuis VibrationAnalyser-UI :
 #   .\scripts\copy-firmware.ps1
 $ErrorActionPreference = "Stop"
@@ -37,18 +35,28 @@ foreach ($item in $map) {
   Write-Host "OK $($item.Dst) ($((Get-Item (Join-Path $dest $item.Dst)).Length) octets)"
 }
 
-function Merge-WebImage([string]$fwName, [string]$outName) {
+function Merge-WebImage([string]$fwName, [string]$outName, [switch]$WithFs) {
   $out = Join-Path $dest $outName
-  & $py -m esptool --chip esp32s3 merge-bin -o $out `
-    --flash-mode dio --flash-freq 80m --flash-size 4MB `
-    0x0 (Join-Path $dest "bootloader.bin") `
-    0x8000 (Join-Path $dest "partitions.bin") `
-    0xe000 (Join-Path $dest "boot_app0.bin") `
-    0x10000 (Join-Path $dest $fwName)
+  $args = @(
+    "--chip", "esp32s3", "merge-bin", "-o", $out,
+    "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", "4MB",
+    "0x0", (Join-Path $dest "bootloader.bin"),
+    "0x8000", (Join-Path $dest "partitions.bin"),
+    "0xe000", (Join-Path $dest "boot_app0.bin"),
+    "0x10000", (Join-Path $dest $fwName)
+  )
+  if ($WithFs) {
+    $args += @("0x1F0000", (Join-Path $dest "littlefs.bin"))
+  }
+  & $py -m esptool @args
   if ($LASTEXITCODE -ne 0) { throw "merge-bin echoue pour $outName" }
-  Write-Host "OK $outName ($((Get-Item $out).Length) octets) — image web DIO"
+  Write-Host "OK $outName ($((Get-Item $out).Length) octets)"
 }
 
+# Image app seule (debug / référence)
 Merge-WebImage "firmware_a.bin" "firmware_a_merged.bin"
 Merge-WebImage "firmware_b.bin" "firmware_b_merged.bin"
-Write-Host "Terminé. Les manifestes pointent vers *_merged.bin + littlefs.bin."
+# Image complète pour installateur web (après erase : un seul fichier à 0x0)
+Merge-WebImage "firmware_a.bin" "firmware_a_factory.bin" -WithFs
+Merge-WebImage "firmware_b.bin" "firmware_b_factory.bin" -WithFs
+Write-Host "Terminé. Manifestes A/B → *_factory.bin ; LittleFS seul → littlefs.bin."
