@@ -24,7 +24,7 @@
 <link rel="manifest" id="app-manifest" href="manifest.json">
 <script>
   // Bump à chaque release UI — invalide l'ancien « Compris »
-  var PWA_UI_VER = '107';
+  var PWA_UI_VER = '113';
   var PWA_URL = 'https://jowhit.github.io/VibrationAnalyser-UI/';
 
   function _pwaT(key) {
@@ -259,12 +259,28 @@
   </div>
 </div>
 
+<div id="fw-ver-banner" style="display:none;background:#3d1010;color:#ffb0b0;padding:10px 12px;font-size:14px;border-bottom:1px solid #662222">
+  <div id="fw-ver-banner-title" style="font-weight:bold">Version incompatible</div>
+  <p id="fw-ver-banner-hint" style="margin:6px 0;font-size:13px"></p>
+  <button type="button" onclick="dismissFwVerBanner()" style="padding:6px 12px;margin-top:4px">OK</button>
+</div>
+
+<div id="temp-banner" style="display:none;background:#3d1010;color:#ffb0b0;padding:10px 12px;font-size:14px;border-bottom:1px solid #662222">
+  <div id="temp-banner-title" style="font-weight:bold" data-i18n="temp.danger">Danger thermique</div>
+  <p id="temp-banner-hint" style="margin:6px 0;font-size:13px"></p>
+  <button type="button" onclick="dismissTempBanner()" style="padding:6px 12px;margin-top:4px">OK</button>
+</div>
+
 <div id="ip-banner" style="display:none;background:#3d2a00;color:#ffd080;padding:10px 12px;font-size:14px;border-bottom:1px solid #665500">
   <div id="ip-banner-title" data-i18n="conn.lost">Connexion perdue</div>
-  <p id="ip-banner-hint" style="margin:6px 0;font-size:13px" data-i18n="conn.lostHint">Entre l'IP de l'ESP32 sur le hotspot. Connexion : ws://IP:81</p>
-  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-    <input id="ip-banner-input" type="text" placeholder="10.42.0.5"
-      style="flex:1;min-width:140px;padding:8px;border-radius:6px;border:1px solid #665500;background:#222;color:#eee">
+  <p id="ip-banner-hint" style="margin:6px 0;font-size:13px" data-i18n="conn.lostHint">IP A / B mémorisées — modifier si besoin puis Reconnecter (ws://IP:81)</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center">
+    <label style="opacity:.85;min-width:1.2em">A</label>
+    <input id="ip-banner-input" type="text" placeholder="IP A"
+      style="flex:1;min-width:120px;padding:8px;border-radius:6px;border:1px solid #665500;background:#222;color:#eee">
+    <label style="opacity:.85;min-width:1.2em">B</label>
+    <input id="ip-banner-input-b" type="text" placeholder="IP B (opt.)"
+      style="flex:1;min-width:120px;padding:8px;border-radius:6px;border:1px solid #665500;background:#222;color:#eee">
     <button type="button" onclick="ipBannerReconnect()" style="padding:8px 12px" data-i18n="conn.reconnect">Reconnecter</button>
   </div>
 </div>
@@ -1171,13 +1187,13 @@
 
 </div><!-- #main -->
 
-<script src="i18n.js?v=140"></script>
+<script src="i18n.js?v=141"></script>
 <script src="terminal.js?v=136"></script>
-<script src="fft.js?v=136"></script>
-<script src="fft-session.js?v=136"></script>
-<script src="demod.js?v=16"></script>
-<script src="analyse.js?v=139"></script>
-<script src="anal-session.js?v=139"></script>
+<script src="fft.js?v=137"></script>
+<script src="fft-session.js?v=137"></script>
+<script src="demod.js?v=17"></script>
+<script src="analyse.js?v=141"></script>
+<script src="anal-session.js?v=140"></script>
 <script src="bump-session.js?v=136"></script>
 <script src="calc.js?v=136"></script>
 <script src="balance.js?v=136"></script>
@@ -1188,7 +1204,7 @@
 <script src="bode-session.js?v=136"></script>
 <script src="sync.js?v=136"></script>
 <script src="sync-session.js?v=136"></script>
-<script src="menu.js?v=138"></script>
-<script src="app.js?v=141"></script>
+<script src="menu.js?v=141"></script>
+<script src="app.js?v=145"></script>
 </body>
 </html>

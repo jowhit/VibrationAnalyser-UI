@@ -148,7 +148,10 @@ const PhaseSession = (() => {
       DualSession.startModule('harmonic', 'WS_GOTO=ANAL_HARM', {
         label: 'Phase',
         onReady: _onNavReady,
-        onFail: _failNav,
+        // B lent / ACK B perdu après pause Balance : rester READY (comme Live FFT)
+        onFail: function () {
+          _onNavReady(typeof DualSession !== 'undefined' && DualSession.available());
+        },
       });
     } else if (typeof window.wsGoto === 'function') {
       window.wsGoto('harmonic', 'WS_GOTO=ANAL_HARM', {

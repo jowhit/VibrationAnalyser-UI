@@ -32,7 +32,9 @@ git push
 
 | File | Role |
 |---|---|
-| `firmware_a_factory.bin` | Full web image A (offset 0) |
-| `firmware_b_factory.bin` | Full web image B (offset 0) |
-| `littlefs.bin` | UI-only update (offset `0x1F0000`) |
-| `bootloader.bin` / `partitions.bin` / `boot_app0.bin` | Kept in the repo; used by CI to build factory images |
+| `bootloader.bin` @ `0x0` | ESP32-S3 bootloader (DIO) |
+| `partitions.bin` @ `0x8000` | Partition table |
+| `boot_app0.bin` @ `0xE000` | OTA data init |
+| `firmware_a.bin` / `firmware_b.bin` @ `0x10000` | App A / B |
+| `littlefs.bin` @ `0x1F0000` | Web UI |
+| `firmware_*_factory.bin` | Full merged images kept for reference; the web installer does **not** use them, because a merge fills NVS (`0x9000`) with `0xFF` and would erase saved Wi‑Fi even when “Erase device” is unchecked |

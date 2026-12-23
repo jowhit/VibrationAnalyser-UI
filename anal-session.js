@@ -31,6 +31,10 @@ const AnalSession = (() => {
   let _capB = false;
   let _binA = false;
   let _binB = false;
+  let _navReady = true;
+  let _pendingStart = false;
+  /** true seulement après une acq temporelle live (pas import / fichier). */
+  let _liveTempo = false;
 
   function _log(msg) {
     if (typeof termAddLine === 'function') termAddLine(msg, 'sys');
@@ -101,6 +105,9 @@ const AnalSession = (() => {
     _armA = _armB = false;
     _capA = _capB = false;
     _binA = _binB = false;
+    _navReady = true;
+    _pendingStart = false;
+    _liveTempo = false;
     _showTempoStart(false);
     if (!silent && was !== S.IDLE && was !== S.READY && typeof acqHideProgress === 'function') {
       acqHideProgress();
@@ -114,8 +121,11 @@ const AnalSession = (() => {
   function arm(opts) {
     opts = opts || {};
     reset(true);
+    _navReady = false;
+    _pendingStart = false;
     _g = (opts.g != null && opts.g !== '') ? String(opts.g) : '16';
     _fs = (opts.fs != null && opts.fs !== '') ? String(opts.fs) : '16';
+    _liveTempo = true;
     _setState(S.ARMED);
     if (typeof anSetHubMode === 'function') anSetHubMode(null);
     const bumpPanel = document.getElementById('an-bump-panel');
@@ -134,10 +144,44 @@ const AnalSession = (() => {
     _log('[TEMPO] ARMED — appuyer Démarrer');
   }
 
-  function toggleStart() {
-    // Démarrer uniquement après arm() via Terminal — jamais depuis READY
-    // (évite de relancer une acq pendant le traitement / affichage).
+  /**
+   * Après Sauv d'une acq live : réarme les mêmes G/Fs, réaffiche Démarrer.
+   * Sauv reste Sauv (ne pas transformer le bouton).
+   */
+  function rearmAfterSave() {
+    if (!_liveTempo) return false;
+    // 2e Sauv (A puis B) : Démarrer déjà affiché
     if (_state === S.ARMED) {
+      _showTempoStart(true);
+      return true;
+    }
+    if (_state !== S.READY) return false;
+    if (!_g && _g !== ' ') return false;
+    const g = _g;
+    const fs = _fs;
+    arm({ g: g, fs: fs });
+    // Pas de WS_GOTO : wsGoto resetterait la session. L'ESP est en TEMPO_FIN ;
+    // ANAL_START / ANAL_ARM relancent avec les mêmes G/Fs, sans NAV_ACK.
+    markNavReady();
+    _log('[TEMPO] rearme apres Sauv — memes params ' + _params());
+    return true;
+  }
+
+  function toggleStart() {
+    // Démarrer après arm() (menu) ou rearmAfterSave() — pas depuis READY brut.
+    if (_state !== S.ARMED) return;
+    if (!_navReady) {
+      _pendingStart = true;
+      return;
+    }
+    start({ g: _g, fs: _fs });
+  }
+
+  /** NAV_ACK reçu : le bouton peut déjà être visible, l'ESP est prêt. */
+  function markNavReady() {
+    _navReady = true;
+    if (_pendingStart && _state === S.ARMED) {
+      _pendingStart = false;
       start({ g: _g, fs: _fs });
     }
   }
@@ -229,6 +273,7 @@ const AnalSession = (() => {
     reset(true);
     _g = g;
     _fs = fs;
+    _liveTempo = true;
     _showTempoStart(false);
 
     if (typeof analyseArmDual === 'function') analyseArmDual();
@@ -342,6 +387,7 @@ const AnalSession = (() => {
     _g = String(g);
     _fs = String(Math.round(fs));
     _dual = wantDual;
+    _liveTempo = false;
     _showTempoStart(false);
 
     const tSec = (opts.t != null && opts.t > 0) ? opts.t : (n / fs);
@@ -389,7 +435,9 @@ const AnalSession = (() => {
     isDual: isDual,
     isActive: isActive,
     arm: arm,
+    rearmAfterSave: rearmAfterSave,
     toggleStart: toggleStart,
+    markNavReady: markNavReady,
     start: start,
     startAnalTemporal: startAnalTemporal,
     importBuffer: importBuffer,

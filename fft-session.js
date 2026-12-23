@@ -73,6 +73,11 @@ const FftSession = (() => {
   function beginStream(dualFlag) {
     fftMag = null; fftMagVel = null;
     fftMagB = null; fftMagVelB = null;
+    // Vue pleine dès le Start (évite le zoom pic hérité / auto)
+    if (typeof fftAutoScale !== 'undefined') fftAutoScale = true;
+    if (typeof fftZMin !== 'undefined') fftZMin = 60;
+    if (typeof fftZMax !== 'undefined') fftZMax = 3000;
+    if (typeof fftCursorBin !== 'undefined') fftCursorBin = -1;
 
     if (typeof dualFlag === 'boolean') {
       _dual = dualFlag;
@@ -214,12 +219,13 @@ const FftSession = (() => {
         onReady: _onNavReady,
         // B lent : rester READY — beginStream enverra quand même LIVE_START à B si AB
         onFail: function () {
-          _onNavReady(typeof DualSession !== 'undefined' && DualSession.available());
+          _failNav();
         },
       });
     } else if (typeof window.wsGoto === 'function') {
       window.wsGoto('fft', 'WS_GOTO=ANAL_LIVE', {
         onAck: function () { _onNavReady(false); },
+        onFail: _failNav,
         onTimeout: _failNav,
       });
     } else if (typeof wsSend === 'function') {

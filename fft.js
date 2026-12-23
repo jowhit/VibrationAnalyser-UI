@@ -8,6 +8,11 @@ let fftMagDisp = null;
 let fftMagDispB = null;
 let fftP   = { g:2, fs:1000, n:4096 };
 let fftZMin = 60, fftZMax = 3000;   // min = 60 RPM (filtre passe-haut)
+/** Zoom amplitude (>1 = zoom in). Auto-échelle Y ÷ zoom. */
+let fftAmpZoom = 1;
+const FFT_AMPZOOM_FACTOR = 1.25;
+const FFT_AMPZOOM_MIN = 0.2;
+const FFT_AMPZOOM_MAX = 50;
 let fftAutoScale = true;
 let fftRunning   = false;
 let _fftDualSession = false; // session DOUBLE (UI A+B dès le Start)
@@ -160,15 +165,10 @@ function fftReceiveBloc(g, fs, n, raw) {
   fftMagVel  = computeVelFFT(sig, fs, n);
   fftMagDisp = computeDispFFT(sig, fs, n);
 
+  // Spectre entier (comme Analyse) — pas de zoom auto sur le pic à chaque bloc
   if (fftAutoScale) {
-    const useMag = _fftPickMag(fftUnit, fftMag, fftMagVel, fftMagDisp);
-    const maxRpm = _fftMaxRpmForUnit(fftUnit, fs);
-    const rpmPB  = (fs / nextPow2(n)) * 60;
-    const minBinHP = Math.max(1, Math.ceil(HP_RPM_MIN / rpmPB));
-    const maxBin   = Math.min(nextPow2(n) / 2 - 1, Math.floor(maxRpm / rpmPB));
-    const pk = fftPeakBin(useMag, maxBin, minBinHP);
     fftZMin = HP_RPM_MIN;
-    fftZMax = Math.min(Math.max(600, pk * rpmPB * 4), maxRpm);
+    fftZMax = _fftMaxRpmForUnit(fftUnit, fs);
   }
 
   if (typeof anSetHubMode === 'function') anSetHubMode('livefft');
@@ -205,7 +205,8 @@ function fftReceiveBlocB(g, fs, n, raw) {
   if (typeof _fftUpdateVisBtns === 'function') _fftUpdateVisBtns();
   fftMagVelB  = computeVelFFT(sig, fsUse, nUse);
   fftMagDispB = computeDispFFT(sig, fsUse, nUse);
-  showTab('fft');
+  if (typeof anSetHubMode === 'function') anSetHubMode('livefft');
+  if (typeof showTab === 'function') showTab('analyse');
   if (fftMag) _fftWaitHide();
   if (typeof FftSession !== 'undefined' && FftSession.onFrame) FftSession.onFrame();
   fftDraw();
@@ -404,9 +405,15 @@ function fftDraw() {
   if (!fftMag) return;
   const canvas = document.getElementById('fft-canvas');
   const wrap   = document.getElementById('fft-canvas-wrap');
-  const W = wrap.offsetWidth || window.innerWidth;
-  const H = wrap.offsetHeight || 300;
-  canvas.width = W; canvas.height = H;
+  if (!wrap || !canvas) return;
+  const W0 = wrap.clientWidth, H0 = wrap.clientHeight;
+  if (W0 < 8 || H0 < 8) {
+    requestAnimationFrame(function () { if (typeof fftDraw === 'function') fftDraw(); });
+    return;
+  }
+  canvas.width = W0;
+  canvas.height = H0;
+  const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d');
 
   const magAll = _fftPickMag(fftUnit, fftMag, fftMagVel, fftMagDisp);
@@ -437,6 +444,7 @@ function fftDraw() {
   if (mag) maxA = Math.max(maxA, _fftMaxInView(mag, fs, zMin, zMax));
   if (magB) maxA = Math.max(maxA, _fftMaxInView(magB, fs, zMin, zMax));
   if (maxA === 0) maxA = 1;
+  maxA = maxA / Math.max(fftAmpZoom, 1e-9);
   const aS = pH / (maxA * 1.1);
 
   for (let g = 0; g <= 5; g++) {
@@ -517,6 +525,7 @@ const fftWrap = document.getElementById('fft-canvas-wrap');
 let tMode  = 'none';
 let panX0  = 0, panMin0 = 0, panMax0 = 0;
 let pinD0  = 0, pinMin0 = 0, pinMax0 = 0;
+let pinDy0 = 0, pinAmpZoom0 = 1;
 let tX0    = 0, tY0 = 0;
 
 let _fftLongTimer  = null;
@@ -550,6 +559,8 @@ fftWrap.addEventListener('touchstart', (e) => {
     _fftCancelLong();
     tMode  = 'pinch';
     pinD0  = fftDist(e); pinMin0 = fftZMin; pinMax0 = fftZMax;
+    pinDy0 = Math.abs(e.touches[0].clientY - e.touches[1].clientY) || 1;
+    pinAmpZoom0 = fftAmpZoom;
   }
 }, { passive: true });
 
@@ -594,6 +605,14 @@ fftWrap.addEventListener('touchmove', (e) => {
     }
 
   } else if (tMode === 'pinch' && e.touches.length === 2) {
+    const dxF = Math.abs(e.touches[0].clientX - e.touches[1].clientX);
+    const dyF = Math.abs(e.touches[0].clientY - e.touches[1].clientY);
+    if (dyF > dxF * 1.2 && pinDy0 > 0) {
+      fftAmpZoom = Math.max(FFT_AMPZOOM_MIN,
+        Math.min(FFT_AMPZOOM_MAX, pinAmpZoom0 * (dyF / pinDy0)));
+      fftDraw();
+      return;
+    }
     const r = pinD0 / fftDist(e);
     const c = (pinMin0+pinMax0)/2, h = (pinMax0-pinMin0)/2*r;
     fftZMin = Math.max(HP_RPM_MIN, c-h);  // jamais sous HP_RPM_MIN
@@ -854,6 +873,7 @@ function _fftResetZoom() {
   const maxRpm = _fftMaxRpmNow();
   fftZMin = HP_RPM_MIN;
   fftZMax = maxRpm;
+  fftAmpZoom = 1;
   fftCursorBin = -1;
   fftAutoScale = false;
   const info = document.getElementById('fft-cursor-info');
@@ -892,6 +912,13 @@ if (fftWrap) {
   fftWrap.addEventListener('wheel', (e) => {
     if (!fftMag) return;
     e.preventDefault();
+    // Shift + molette = zoom amplitude. Sens : molette bas = zoom in.
+    if (e.shiftKey) {
+      fftAmpZoom = Math.max(FFT_AMPZOOM_MIN, Math.min(FFT_AMPZOOM_MAX,
+        fftAmpZoom * (e.deltaY > 0 ? FFT_AMPZOOM_FACTOR : (1 / FFT_AMPZOOM_FACTOR))));
+      fftDraw();
+      return;
+    }
     const factor = e.deltaY > 0 ? FFT_WHEEL_FACTOR : (1 / FFT_WHEEL_FACTOR);
     _fftZoomAt(e.clientX, factor);
   }, { passive: false });
@@ -1096,15 +1123,8 @@ function fftSetUnit(unit) {
   _fftUpdateUnitBtns();
   fftCursorBin = -1;
   if (fftAutoScale && fftMag) {
-    const mag    = _fftPickMag(fftUnit, fftMag, fftMagVel, fftMagDisp);
-    const maxRpm = _fftMaxRpmForUnit(fftUnit, fftP.fs);
-    const nFFT   = nextPow2(fftP.n);
-    const rpmPB  = (fftP.fs / nFFT) * 60;
-    const minBinHP = Math.max(1, Math.ceil(HP_RPM_MIN / rpmPB));
-    const maxBin = Math.min(nFFT/2-1, Math.floor(maxRpm / rpmPB));
-    const pk = fftPeakBin(mag, maxBin, minBinHP);
     fftZMin = HP_RPM_MIN;
-    fftZMax = Math.min(Math.max(600, pk*rpmPB*4), maxRpm);
+    fftZMax = _fftMaxRpmForUnit(fftUnit, fftP.fs);
   } else {
     fftZMin = Math.max(fftZMin, HP_RPM_MIN);
     if (fftUnit !== 'g') fftZMax = Math.min(fftZMax, fftMaxRpmVel(fftP.fs));

@@ -1,6 +1,10 @@
 // app.js — WebSocket, routing, navigation
 
 const ESP_MDNS_HOST = 'vibanalyseur.local';
+/** Doit matcher VA_FW_VER dans src/VaVersion.h — bump les deux ensemble. */
+const VA_FW_VER_EXPECTED = '2026-12-22';
+let _fwVerSeenA = '';
+let _fwVerSeenB = '';
 
 function _isEspIpv4(host) {
   if (!host || host === 'localhost' || host === '127.0.0.1') return false;
@@ -186,6 +190,93 @@ async function assignHostsByProbeRole(found) {
   return { a: hostA, b: hostB };
 }
 
+function dismissFwVerBanner() {
+  const el = document.getElementById('fw-ver-banner');
+  if (el) el.style.display = 'none';
+}
+window.dismissFwVerBanner = dismissFwVerBanner;
+
+/** Temp die ICM (°C) par canal — null si inconnu / déconnecté. */
+let _tempIcmA = null;
+let _tempIcmB = null;
+const TEMP_ICM_DANGER_C = 80;
+
+function getProbeTempC(which) {
+  return which === 'B' ? _tempIcmB : _tempIcmA;
+}
+window.getProbeTempC = getProbeTempC;
+
+function dismissTempBanner() {
+  const el = document.getElementById('temp-banner');
+  if (el) el.style.display = 'none';
+}
+window.dismissTempBanner = dismissTempBanner;
+
+function _updateTempBanner() {
+  const el = document.getElementById('temp-banner');
+  const hint = document.getElementById('temp-banner-hint');
+  if (!el || !hint) return;
+  const parts = [];
+  if (_tempIcmA != null && _tempIcmA >= TEMP_ICM_DANGER_C) {
+    parts.push('A ' + Math.round(_tempIcmA) + ' °C');
+  }
+  if (_tempIcmB != null && _tempIcmB >= TEMP_ICM_DANGER_C) {
+    parts.push('B ' + Math.round(_tempIcmB) + ' °C');
+  }
+  if (!parts.length) {
+    el.style.display = 'none';
+    return;
+  }
+  const msg = (typeof t === 'function')
+    ? t('temp.dangerHint', { probes: parts.join(' · ') })
+    : ('Sonde trop chaude (' + parts.join(' · ') +
+       '). Retirer de la machine — risque électronique.');
+  hint.textContent = msg;
+  el.style.display = 'block';
+}
+
+/** TEMP_ICM=xx.x — die ICM, affiché sur boutons sonde A/B. */
+function _onTempIcmMessage(raw, channel) {
+  const v = parseFloat(String(raw || '').trim());
+  if (!isFinite(v)) return;
+  if (channel === 'B') _tempIcmB = v;
+  else _tempIcmA = v;
+  _updateTempBanner();
+  if (typeof MenuModule !== 'undefined' &&
+      typeof MenuModule.refreshProbeIfShown === 'function') {
+    MenuModule.refreshProbeIfShown();
+  }
+}
+
+/** FW_VER=YYYY-MM-DD — compare au protocole attendu par cette UI. */
+function _onFwVerMessage(ver, channel) {
+  ver = String(ver || '').trim();
+  if (!ver) return;
+  if (channel === 'B') _fwVerSeenB = ver;
+  else _fwVerSeenA = ver;
+  termAddLine('[' + channel + '] FW_VER=' + ver + ' (UI attend ' + VA_FW_VER_EXPECTED + ')', 'sys');
+  if (ver === VA_FW_VER_EXPECTED) {
+    // Si l'autre canal était OK, cacher le bandeau
+    const other = channel === 'B' ? _fwVerSeenA : _fwVerSeenB;
+    if (!other || other === VA_FW_VER_EXPECTED) dismissFwVerBanner();
+    return;
+  }
+  const el = document.getElementById('fw-ver-banner');
+  const hint = document.getElementById('fw-ver-banner-hint');
+  if (!el || !hint) return;
+  // Comparaison lexicographique OK pour YYYY-MM-DD
+  let msg;
+  if (ver < VA_FW_VER_EXPECTED) {
+    msg = 'ESP ' + channel + ' trop ancien (FW ' + ver + ', UI ' + VA_FW_VER_EXPECTED +
+      '). → Reflash le firmware A et B.';
+  } else {
+    msg = 'Interface trop ancienne (UI ' + VA_FW_VER_EXPECTED + ', FW ' + ver +
+      '). → Mets à jour la PWA / LittleFS (Pages ou flash FS).';
+  }
+  hint.textContent = msg;
+  el.style.display = 'block';
+}
+
 /** PROBE_ID=A|B reçu sur WS — corrige le slot si mauvais câblage logique. */
 function _onProbeIdMessage(role, host, channel) {
   role = String(role || '').trim().toUpperCase();
@@ -249,6 +340,44 @@ function _pageServedByEsp() {
   return h === 'localhost' || h === '192.168.4.1' || _isEspIpv4(h) || _isMdnsHost(h);
 }
 
+/**
+ * Dernières IP A/B connues — jamais effacées auto (déco / scan).
+ * Les clés actives esp32ip / esp32host peuvent être vidées pour forcer un scan ;
+ * le menu Connexion et les prompts restent préremplis via sticky.
+ */
+function stickyIpA() {
+  try {
+    const a = (localStorage.getItem('esp32ip_a') || '').trim();
+    if (_isEspIpv4(a)) return a;
+    const ip = (localStorage.getItem('esp32ip') || '').trim();
+    if (_isEspIpv4(ip)) return ip;
+  } catch (e) {}
+  return '';
+}
+function stickyIpB() {
+  try {
+    const b = (localStorage.getItem('esp32ip_b') || '').trim();
+    if (_isEspIpv4(b) || _isMdnsHost(b)) return b;
+  } catch (e) {}
+  return '';
+}
+function rememberStickyIpA(ip) {
+  if (!_isEspIpv4(ip)) return;
+  try {
+    localStorage.setItem('esp32ip_a', ip);
+    localStorage.setItem('esp32ip', ip);
+    localStorage.setItem('esp32host', ip);
+  } catch (e) {}
+}
+function rememberStickyIpB(ip) {
+  if (!ip) return;
+  const n = String(ip).trim();
+  if (!_isEspIpv4(n) && !_isMdnsHost(n)) return;
+  try { localStorage.setItem('esp32ip_b', n); } catch (e) {}
+}
+window.stickyIpA = stickyIpA;
+window.stickyIpB = stickyIpB;
+
 /** Hôte WebSocket : IP mémorisée. L'origine de la page n'est l'ESP que s'il sert l'UI. */
 function resolveEspHost() {
   try {
@@ -262,6 +391,9 @@ function resolveEspHost() {
   const stored = (localStorage.getItem('esp32host') || '').trim().toLowerCase();
   if (stored && _isEspIpv4(stored)) return stored;
   if (stored && _isMdnsHost(stored)) return ESP_MDNS_HOST;
+  // Après déco / scan : garder la dernière IP A pour reconnecter sans retaper
+  const sticky = stickyIpA();
+  if (sticky) return sticky;
   if (_pageServedByEsp()) {
     const pageHost = (window.location.hostname || '').trim().toLowerCase();
     if (_isEspIpv4(pageHost)) return pageHost;
@@ -281,7 +413,7 @@ function resolveEspIp() {
   if (_isEspIpv4(host)) return host;
   const stored = (localStorage.getItem('esp32ip') || '').trim();
   if (stored && _isEspIpv4(stored)) return stored;
-  return '';
+  return stickyIpA();
 }
 
 function _updateHostLabel() {
@@ -770,6 +902,8 @@ const ProbeMode = (() => {
     if (typeof DualSession !== 'undefined') DualSession.end();
     if (typeof analyseResetDualSession === 'function') analyseResetDualSession();
     _updateBadge();
+    try { if (ws && ws.readyState === WebSocket.OPEN) ws.send('WS_GOTO=term\n'); } catch (e) {}
+    try { if (wsB && wsB.readyState === WebSocket.OPEN) wsB.send('WS_GOTO=term\n'); } catch (e) {}
     if (typeof showTab === 'function') showTab('term');
     if (typeof MenuModule !== 'undefined' && typeof MenuModule.showProbeSelect === 'function') {
       MenuModule.showProbeSelect();
@@ -828,8 +962,9 @@ const DualSession = (() => {
     return _active;
   }
   function end() {
+    // Ne pas toucher _bAckEarly ici : B peut ACK pendant wsGoto (après
+    // wsSendB, avant onAck A). startModule() remet _bAckEarly=null au début.
     _clearPendingB();
-    _bAckEarly = null;
     _active = false;
   }
   function is() { return _active; }
@@ -850,6 +985,13 @@ const DualSession = (() => {
   /** NAV_ACK reçu sur le canal B (appelé depuis handleTextB). */
   function onNavAckB(tab) {
     if (_pendingB) {
+      if (tab === 'term') {
+        const fail = _pendingB.onFail;
+        _clearPendingB();
+        _bAckEarly = null;
+        if (fail) fail();
+        return true;
+      }
       if (!_tabMatch(_pendingB.expectTab, tab)) return false;
       const cb = _pendingB.onOk;
       _clearPendingB();
@@ -928,6 +1070,10 @@ const DualSession = (() => {
             return;
           }
           // A prêt — B déjà ACK ? sinon attendre
+          if (_bAckEarly === 'term') {
+            failDual();
+            return;
+          }
           if (_bAckEarly && _tabMatch(tab, _bAckEarly)) {
             readyDual();
             return;
@@ -942,6 +1088,12 @@ const DualSession = (() => {
           };
         },
         onTimeout: function () {
+          _clearPendingB();
+          _bAckEarly = null;
+          end();
+          if (opts.onFail) opts.onFail();
+        },
+        onFail: function () {
           _clearPendingB();
           _bAckEarly = null;
           end();
@@ -1078,6 +1230,7 @@ function _cancelNavPending(silent) {
   }
   _navPending = false;
   _navOpts = null;
+  _navExpectTab = null;
 }
 
 /** Ferme A tout de suite et met le voyant rouge (TCP peut rester zombie après unplug). */
@@ -1087,6 +1240,8 @@ function forceCloseA(reason) {
   rxState = 'text'; rxHeaders = {}; _eqParsing = false;
   const old = ws;
   ws = null;
+  _tempIcmA = null;
+  _updateTempBanner();
   updateConnStatus();
   if (reason) termAddLine('[A] ' + reason, 'sys');
   try { if (old && old.readyState === WebSocket.OPEN) old.close(); } catch (e) {}
@@ -1102,6 +1257,8 @@ function forceCloseB(reason) {
   rxStateB = 'text'; rxHeadersB = {};
   const old = wsB;
   wsB = null;
+  _tempIcmB = null;
+  _updateTempBanner();
   updateConnStatus();
   if (reason) termAddLine('[B] ' + reason, 'sys');
   try { if (old && old.readyState === WebSocket.OPEN) old.close(); } catch (e) {}
@@ -1175,7 +1332,62 @@ let _activeTab = localStorage.getItem('lastTab') || 'term';
 let _navPending = false;
 let _navTimeoutId = null;
 let _navOpts = null;
+let _navExpectTab = null;
 const NAV_ACK_TIMEOUT_MS = 2500;
+
+function _navAckMatches(expect, mod) {
+  if (!expect) return true;
+  if (mod === expect) return true;
+  if (expect === 'analyse' && mod === 'bumptest') return true;
+  if (expect === 'bumptest' && mod === 'analyse') return true;
+  if (expect === 'fft' && (mod === 'fft' || mod === 'analyse' || mod === 'livefft')) return true;
+  return false;
+}
+
+/** NAV_ACK pendant une navigation en cours. true = traité. */
+function _consumeNavAck(mod) {
+  if (!_navPending) return false;
+  if (_navTimeoutId) { clearTimeout(_navTimeoutId); _navTimeoutId = null; }
+  _navPending = false;
+  const o = _navOpts;
+  const expect = _navExpectTab;
+  _navOpts = null;
+  _navExpectTab = null;
+
+  // Alloc KO / refus : ESP revient au terminal. Ne pas armer le module.
+  if (mod === 'term' && expect && expect !== 'term') {
+    termAddLine('!! module refuse (memoire ou etat) — retour terminal', 'sys');
+    showTab('term');
+    if (o && typeof o.onFail === 'function') o.onFail();
+    else if (o && typeof o.onTimeout === 'function') o.onTimeout();
+    return true;
+  }
+
+  if (!_navAckMatches(expect, mod) && expect && expect !== 'term') {
+    termAddLine('!! NAV_ACK=' + mod + ' inattendu (attendu ' + expect + ')', 'sys');
+  }
+
+  if (mod === 'bumptest') {
+    showTab('analyse');
+    if (typeof bumpStart === 'function') bumpStart();
+  } else if (mod === 'bode') {
+    showTab('bode');
+    if ((!o || typeof o.onAck !== 'function') &&
+        typeof BodeModuleSession !== 'undefined' && BodeModuleSession.enter) {
+      BodeModuleSession.enter();
+    }
+  } else if (mod === 'sync') {
+    showTab('sync');
+    if ((!o || typeof o.onAck !== 'function') &&
+        typeof SyncSession !== 'undefined' && SyncSession.enter) {
+      SyncSession.enter();
+    }
+  } else if (mod) {
+    showTab(mod);
+  }
+  if (o && typeof o.onAck === 'function') o.onAck();
+  return true;
+}
 
 function _normalizeHostInput(raw) {
   let s = (raw || '').trim();
@@ -1254,14 +1466,29 @@ function usePageHostIp() {
 
 function ipBannerReconnect() {
   const inp = document.getElementById('ip-banner-input');
-  if (!inp || !inp.value.trim()) {
-    wsConnect();
+  const inpB = document.getElementById('ip-banner-input-b');
+  const v = inp ? inp.value.trim() : '';
+  const vB = inpB ? inpB.value.trim() : '';
+  _wsFailCount = 0;
+  _wsFailCountB = 0;
+  if (vB) {
+    const nb = _normalizeHostInput(vB);
+    if (_isEspIpv4(nb) || _isMdnsHost(nb)) {
+      ESP32_HOST_B = _isMdnsHost(nb) ? ESP_MDNS_HOST : nb;
+      rememberStickyIpB(ESP32_HOST_B);
+      setTimeout(wsConnectB, 400);
+    }
+  }
+  if (!v) {
+    // Champ A vide → réutilise sticky / rediscover
+    const sticky = stickyIpA();
+    if (sticky) applyEspIp(sticky, true);
+    else wsConnect();
+    hideIpBanner();
     return;
   }
-  const v = inp.value.trim();
   if (_isEspIpv4(v)) applyEspIp(v, true);
   else applyEspHost(v, true);
-  _wsFailCount = 0;
   hideIpBanner();
 }
 
@@ -1271,13 +1498,15 @@ function showIpReconnectBanner() {
   if (!el) return;
   el.style.display = 'block';
   const inp = document.getElementById('ip-banner-input');
-  if (inp) inp.value = ESP32_IP || ESP32_HOST || '';
+  if (inp) inp.value = ESP32_IP || ESP32_HOST || stickyIpA() || '';
+  const inpB = document.getElementById('ip-banner-input-b');
+  if (inpB) inpB.value = ESP32_HOST_B || stickyIpB() || '';
   const hint = document.getElementById('ip-banner-hint');
   if (hint) {
     var mixed = window.location.protocol === 'https:';
     hint.innerHTML = mixed
-      ? 'IP mémorisée dans ce navigateur. Connexion <b>ws://IP:81</b>. Une page HTTPS peut bloquer ce WebSocket non chiffré.'
-      : 'Entre l\'IP de l\'ESP32. Connexion <b>ws://IP:81</b>. L\'interface reste utilisable sans capteur.';
+      ? 'IP mémorisées (A / B). Connexion <b>ws://IP:81</b>. Une page HTTPS peut bloquer ce WebSocket non chiffré.'
+      : 'IP A / B mémorisées — modifier si besoin puis Reconnecter. <b>ws://IP:81</b>';
   }
 }
 
@@ -1287,8 +1516,7 @@ function _wsConnectTo(host) {
   localStorage.setItem('esp32host', host);
   if (_isEspIpv4(host)) {
     ESP32_IP = host;
-    localStorage.setItem('esp32ip', host);
-    localStorage.setItem('esp32ip_a', host);
+    rememberStickyIpA(host);
   }
   updateConnStatus();
   hideIpBanner();
@@ -1300,6 +1528,7 @@ function _wsConnectTo(host) {
   ws.onopen = () => {
     _wsFailCount = 0;
     _wsBackoffMs = WS_RECONNECT_BASE_MS;
+    if (_isEspIpv4(host)) rememberStickyIpA(host);
     hideIpBanner();
     _markWsAlive();
     updateConnStatus();
@@ -1311,7 +1540,8 @@ function _wsConnectTo(host) {
     if (_activeTab === 'calc' || _activeTab === 'demod') showTab(_activeTab);
     if (typeof BalanceModule !== 'undefined') BalanceModule.init(wsSend);
     setTimeout(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send('WS_GOTO=SYNC\n'); }, 300);
-    if (ESP32_HOST_B && (!wsB || wsB.readyState !== WebSocket.OPEN)) {
+    if ((ESP32_HOST_B || stickyIpB()) && (!wsB || wsB.readyState !== WebSocket.OPEN)) {
+      if (!ESP32_HOST_B) ESP32_HOST_B = stickyIpB();
       setTimeout(wsConnectB, 600);
     }
   };
@@ -1320,7 +1550,7 @@ function _wsConnectTo(host) {
     // Si forceCloseA a déjà mis ws=null, éviter double message
     if (ws === null) {
       _wsFailCount++;
-      if (ESP32_HOST) _scheduleWsReconnect();
+      if (ESP32_HOST || stickyIpA()) _scheduleWsReconnect();
       return;
     }
     _stopHeartbeat();
@@ -1330,16 +1560,18 @@ function _wsConnectTo(host) {
     _wsFailCount++;
     updateConnStatus();
     if (!ESP32_HOST || _wsFailCount >= WS_FAIL_BEFORE_IP_PROMPT) {
-      termAddLine('[A] -- deconnecte — entre l\'IP si besoin --', 'sys');
+      termAddLine('[A] -- deconnecte — IP gardée, Reconnecter ou scan --', 'sys');
       showIpReconnectBanner();
       if (window.location.protocol === 'https:') return;
-      // IP probablement morte (DHCP changé) — invalider + rediscover
+      // DHCP peut avoir changé : scan autour de l'IP sticky (ne pas l'oublier)
       if (_wsFailCount >= WS_FAIL_BEFORE_IP_PROMPT && _isEspIpv4(ESP32_HOST)) {
-        const dead = ESP32_HOST;
         ESP32_HOST = '';
-        if (ESP32_IP === dead) ESP32_IP = '';
-        localStorage.removeItem('esp32ip');
-        localStorage.removeItem('esp32host');
+        ESP32_IP = '';
+        try {
+          localStorage.removeItem('esp32ip');
+          localStorage.removeItem('esp32host');
+          // garder esp32ip_a / esp32ip_b
+        } catch (e2) {}
         _wsFailCount = 0;
         setTimeout(function () { wsConnect(); }, 500);
         return;
@@ -1347,7 +1579,7 @@ function _wsConnectTo(host) {
     } else {
       termAddLine('[A] deconnecte code=' + e.code + ' retry ' + Math.round(_wsBackoffMs / 1000) + 's', 'sys');
     }
-    if (ESP32_HOST) _scheduleWsReconnect();
+    if (ESP32_HOST || stickyIpA()) _scheduleWsReconnect();
   };
 
   ws.onerror = () => {
@@ -1370,7 +1602,7 @@ function _wsConnectBTo(host) {
     return;
   }
   ESP32_HOST_B = host;
-  localStorage.setItem('esp32ip_b', host);
+  rememberStickyIpB(host);
   updateConnStatus();
   const url = 'ws://' + host + ':81';
   termAddLine('[B] Connexion: ' + url, 'sys');
@@ -1379,6 +1611,7 @@ function _wsConnectBTo(host) {
 
   wsB.onopen = () => {
     _wsFailCountB = 0;
+    rememberStickyIpB(host);
     _wsBackoffMsB = WS_RECONNECT_BASE_MS;
     updateConnStatus();
     termAddLine('[B] -- connecte --' +
@@ -1433,6 +1666,14 @@ function handleTextB(raw) {
       _onProbeIdMessage(line.slice(9), ESP32_HOST_B || '', 'B');
       return;
     }
+    if (line.startsWith('FW_VER=')) {
+      _onFwVerMessage(line.slice(7), 'B');
+      return;
+    }
+    if (line.startsWith('TEMP_ICM=')) {
+      _onTempIcmMessage(line.slice(9), 'B');
+      return;
+    }
 
     // Marqueurs tach post-temporel B — ignorer le bruit jusqu'à END
     if (rxStateB === 'an_tach') {
@@ -1469,21 +1710,7 @@ function handleTextB(raw) {
     // Mode mono B : NAV_ACK / SYS_STATE comme sur A
     if (typeof ProbeMode !== 'undefined' && ProbeMode.isMonoB()) {
       if (line.startsWith('NAV_ACK=')) {
-        const mod = line.slice(8).trim();
-        if (_navPending) {
-          if (_navTimeoutId) { clearTimeout(_navTimeoutId); _navTimeoutId = null; }
-          _navPending = false;
-          const o = _navOpts;
-          _navOpts = null;
-          if (mod === 'bumptest') {
-            showTab('analyse');
-            if (typeof bumpStart === 'function') bumpStart();
-          } else if (mod) {
-            showTab(mod);
-            // balance : enterBalance via BalanceSession.beginLive / resume — pas ici
-          }
-          if (o && typeof o.onAck === 'function') o.onAck();
-        }
+        _consumeNavAck(line.slice(8).trim());
         return;
       }
       if (line.startsWith('SYS_STATE=')) {
@@ -1965,7 +2192,7 @@ async function wsConnect() {
           if (typeof termAddLine === 'function') {
             termAddLine('[A] ' + host + ' ne répond pas — scan…', 'sys');
           }
-          // Invalider IP morte pour forcer un vrai scan (pas re-ping de la même)
+          // Invalider IP active pour forcer un scan (garder esp32ip_a sticky)
           const dead = host;
           if (ESP32_HOST === dead) ESP32_HOST = '';
           if (ESP32_IP === dead) ESP32_IP = '';
@@ -1976,6 +2203,7 @@ async function wsConnect() {
             if ((localStorage.getItem('esp32host') || '') === dead) {
               localStorage.removeItem('esp32host');
             }
+            // ne pas removeItem('esp32ip_a') — priorise le scan autour de cette IP
           } catch (e2) {}
           host = await discoverEspHost();
         }
@@ -2000,6 +2228,10 @@ async function wsConnect() {
 async function wsConnectB() {
   if (_isSetupPortalPage()) return;
   if (_wsConnectingB) return;
+  if (!ESP32_HOST_B) {
+    const sticky = stickyIpB();
+    if (sticky) ESP32_HOST_B = sticky;
+  }
   if (!ESP32_HOST_B) {
     updateConnStatus();
     return;
@@ -2030,6 +2262,14 @@ function handleText(raw) {
 
     if (line.startsWith('PROBE_ID=')) {
       _onProbeIdMessage(line.slice(9), ESP32_HOST || ESP32_IP || '', 'A');
+      return;
+    }
+    if (line.startsWith('FW_VER=')) {
+      _onFwVerMessage(line.slice(7), 'A');
+      return;
+    }
+    if (line.startsWith('TEMP_ICM=')) {
+      _onTempIcmMessage(line.slice(9), 'A');
       return;
     }
 
@@ -2064,34 +2304,7 @@ function handleText(raw) {
 
     // ── NAV_ACK / SYS_STATE (texte, avant modes binaires) ────
     if (line.startsWith('NAV_ACK=')) {
-      const mod = line.slice(8).trim();
-      if (_navPending) {
-        if (_navTimeoutId) { clearTimeout(_navTimeoutId); _navTimeoutId = null; }
-        _navPending = false;
-        const o = _navOpts;
-        _navOpts = null;
-        if (mod === 'bumptest') {
-          showTab('analyse');
-          if (typeof bumpStart === 'function') bumpStart();
-        } else if (mod === 'bode') {
-          showTab('bode');
-          // BodeModuleSession.enter via onAck menu (ou ici si pas d'opts)
-          if ((!o || typeof o.onAck !== 'function') &&
-              typeof BodeModuleSession !== 'undefined' && BodeModuleSession.enter) {
-            BodeModuleSession.enter();
-          }
-        } else if (mod === 'sync') {
-          showTab('sync');
-          if ((!o || typeof o.onAck !== 'function') &&
-              typeof SyncSession !== 'undefined' && SyncSession.enter) {
-            SyncSession.enter();
-          }
-        } else if (mod) {
-          showTab(mod);
-          // balance : enterBalance via BalanceSession.beginLive / resume — pas ici
-        }
-        if (o && typeof o.onAck === 'function') o.onAck();
-      }
+      _consumeNavAck(line.slice(8).trim());
       return;
     }
     if (line.startsWith('SYS_STATE=')) {
@@ -2613,9 +2826,17 @@ function showTab(name) {
       if (typeof SyncModule !== 'undefined' && SyncModule.resize) SyncModule.resize();
     }, 50);
     else {
-      setTimeout(analyseDraw, 50);
+      // Double rAF : attendre le layout flex avant le 1er draw (pleine largeur)
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (typeof analyseDraw === 'function') analyseDraw();
+        });
+      });
+      setTimeout(function () {
+        if (typeof analyseDraw === 'function') analyseDraw();
+      }, 80);
       if (typeof AnalSession !== 'undefined' && AnalSession.syncUi) {
-        setTimeout(function () { AnalSession.syncUi(); }, 60);
+        setTimeout(function () { AnalSession.syncUi(); }, 90);
       }
     }
   }
@@ -2668,8 +2889,18 @@ window._restoreAnalyseHubIfNeeded = _restoreAnalyseHubIfNeeded;
  * (sinon ESP reste au menu → pas de BAL_RPM / pas d'acq).
  */
 function requestTab(name) {
-  if (name === 'term' || name === 'calc') {
+  if (name === 'calc') {
     showTab(name);
+    return;
+  }
+  if (name === 'term') {
+    const monoB = (typeof ProbeMode !== 'undefined' && ProbeMode.isMonoB());
+    const sock = monoB ? wsB : ws;
+    if (sock && sock.readyState === WebSocket.OPEN && typeof wsGoto === 'function') {
+      wsGoto('term', 'WS_GOTO=term');
+    } else {
+      showTab('term');
+    }
     return;
   }
   if (name === 'analyse') {
@@ -2756,6 +2987,7 @@ function wsGoto(tab, cmdLine, opts) {
 
   _navPending = true;
   _navOpts = opts || null;
+  _navExpectTab = tab || null;
   try {
     sock.send(clean + '\n');
   } catch (e) {
@@ -2772,6 +3004,7 @@ function wsGoto(tab, cmdLine, opts) {
     _navPending = false;
     const o = _navOpts;
     _navOpts = null;
+    _navExpectTab = null;
     if (!sock || sock.readyState !== WebSocket.OPEN) {
       termAddLine('[' + (monoB ? 'B' : 'A') + '] NAV annulé (déconnecté)', 'sys');
       updateConnStatus();
@@ -2793,7 +3026,7 @@ function setDot(state, label) {
 }
 
 function changeIpA() {
-  const h = prompt('IP ESP A (ws://IP:81) :', ESP32_IP || ESP32_HOST || '');
+  const h = prompt('IP ESP A (ws://IP:81) :', ESP32_IP || ESP32_HOST || stickyIpA() || '');
   if (h === null) return;
   const v = h.trim();
   _wsFailCount = 0;
@@ -2811,17 +3044,18 @@ function changeIpA() {
 }
 
 function changeIpB() {
-  const h = prompt('IP ESP B (optionnel, ws://IP:81) — vide = déconnecter B :', ESP32_HOST_B || '');
+  const h = prompt('IP ESP B (optionnel, ws://IP:81) — vide = déconnecter B :',
+    ESP32_HOST_B || stickyIpB() || '');
   if (h === null) return;
   const v = h.trim();
   _wsFailCountB = 0;
   if (!v) {
     ESP32_HOST_B = '';
-    localStorage.removeItem('esp32ip_b');
+    // Efface seulement l'IP active B ; sticky reste pour le prochain prompt
     if (wsB) { try { wsB.close(); } catch (e) {} }
     wsB = null;
     updateConnStatus();
-    termAddLine('[B] déconnecté / IP effacée — mode simple', 'sys');
+    termAddLine('[B] déconnecté — IP sticky gardée (' + (stickyIpB() || '?') + ')', 'sys');
     return;
   }
   const norm = _normalizeHostInput(v);
@@ -2834,7 +3068,7 @@ function changeIpB() {
     return;
   }
   ESP32_HOST_B = _isMdnsHost(norm) ? ESP_MDNS_HOST : norm;
-  localStorage.setItem('esp32ip_b', ESP32_HOST_B);
+  rememberStickyIpB(ESP32_HOST_B);
   if (wsB) { try { wsB.close(); } catch (e) {} }
   wsB = null;
   updateConnStatus();

@@ -44,7 +44,7 @@ jobs:
           test -f release-assets/firmware_b.bin
           test -f release-assets/littlefs.bin
 
-      - name: Build factory images for web installer
+      - name: Build factory images (reference only; installer uses split parts to keep NVS)
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |

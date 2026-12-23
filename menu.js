@@ -46,17 +46,17 @@ const MenuModule = (() => {
 
   function _bumpReadSec(fsHz) {
     const s = BUMP_BUFFER_SAMPLES / fsHz;
-    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1) + ' s');
+    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1).replace('.', ',') + ' s');
   }
 
   function _bodeReadSec(fsHz) {
     const s = BODE_BUFFER_SAMPLES / fsHz;
-    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1) + ' s');
+    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1).replace('.', ',') + ' s');
   }
 
   function _syncReadSec(fsHz) {
     const s = SYNC_BUFFER_SAMPLES / fsHz;
-    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1) + ' s');
+    return s >= 10 ? (Math.round(s) + ' s') : (s.toFixed(1).replace('.', ',') + ' s');
   }
 
   function _probeSet() {
@@ -145,10 +145,28 @@ const MenuModule = (() => {
       case L.PROBE: {
         const aOk = typeof ProbeMode !== 'undefined' && ProbeMode.aOk();
         const bOk = typeof ProbeMode !== 'undefined' && ProbeMode.bOk();
+        const _tempSub = (which, ok, okKey, offKey) => {
+          if (!ok) return _tt(offKey);
+          const base = _tt(okKey);
+          const tc = (typeof getProbeTempC === 'function') ? getProbeTempC(which) : null;
+          if (tc == null || !isFinite(tc)) return base;
+          return base + ' · ' + Math.round(tc) + ' °C';
+        };
+        const _abTempSub = () => {
+          if (!(aOk && bOk)) return _tt('menu.probeAB.off');
+          const ta = (typeof getProbeTempC === 'function') ? getProbeTempC('A') : null;
+          const tb = (typeof getProbeTempC === 'function') ? getProbeTempC('B') : null;
+          let s = _tt('menu.probeAB.ok');
+          const bits = [];
+          if (ta != null && isFinite(ta)) bits.push('A ' + Math.round(ta) + '°');
+          if (tb != null && isFinite(tb)) bits.push('B ' + Math.round(tb) + '°');
+          if (bits.length) s += ' · ' + bits.join(' · ');
+          return s;
+        };
         return [
-          { label: _tt('menu.probeA'),  sub: aOk ? _tt('menu.probeA.ok') : _tt('menu.probeA.off'), key: 'probe_a',  disabled: !aOk },
-          { label: _tt('menu.probeB'),  sub: bOk ? _tt('menu.probeB.ok') : _tt('menu.probeB.off'), key: 'probe_b',  disabled: !bOk },
-          { label: _tt('menu.probeAB'), sub: (aOk && bOk) ? _tt('menu.probeAB.ok') : _tt('menu.probeAB.off'), key: 'probe_ab', accent: true, disabled: !(aOk && bOk) },
+          { label: _tt('menu.probeA'),  sub: _tempSub('A', aOk, 'menu.probeA.ok', 'menu.probeA.off'), key: 'probe_a',  disabled: !aOk },
+          { label: _tt('menu.probeB'),  sub: _tempSub('B', bOk, 'menu.probeB.ok', 'menu.probeB.off'), key: 'probe_b',  disabled: !bOk },
+          { label: _tt('menu.probeAB'), sub: _abTempSub(), key: 'probe_ab', accent: true, disabled: !(aOk && bOk) },
           { label: _tt('menu.conn'),    sub: _tt('menu.conn.sub'), key: 'conn_menu' },
         ];
       }
@@ -159,12 +177,15 @@ const MenuModule = (() => {
             { label: _tt('menu.scanCancel'), sub: _tt('menu.scanCancel.sub'), key: 'conn_scan_cancel', accent: true },
           ];
         }
-        const aHost = (typeof ESP32_HOST !== 'undefined' && ESP32_HOST) ? ESP32_HOST : _tt('common.undefined');
-        const bHost = (typeof ESP32_HOST_B !== 'undefined' && ESP32_HOST_B) ? ESP32_HOST_B : _tt('common.undefined');
+        const aHost = (typeof ESP32_HOST !== 'undefined' && ESP32_HOST)
+          ? ESP32_HOST
+          : ((typeof stickyIpA === 'function' && stickyIpA()) || _tt('common.undefined'));
+        const bHost = (typeof ESP32_HOST_B !== 'undefined' && ESP32_HOST_B)
+          ? ESP32_HOST_B
+          : ((typeof stickyIpB === 'function' && stickyIpB()) || _tt('common.undefined'));
         const lang = (typeof I18n !== 'undefined' && I18n.getLang) ? I18n.getLang().toUpperCase() : 'FR';
         return [
           { label: _tt('menu.scan'), sub: _tt('menu.scan.sub'), key: 'conn_scan', accent: true },
-          { label: _tt('menu.usb'), sub: _tt('menu.usb.sub'), key: 'conn_usb' },
           { label: _tt('menu.espA'), sub: aHost, key: 'conn_a' },
           { label: _tt('menu.espB'), sub: bHost, key: 'conn_b' },
           { label: _tt('menu.lang'), sub: lang + ' · ' + _tt('menu.lang.sub'), key: 'conn_lang' },
@@ -212,7 +233,7 @@ const MenuModule = (() => {
         { label: _tt('menu.fs.fmaxLabel', { hz: '1,6 kHz' }), sub: _tempoReadSec(4000),  key: 'fs4',  cmd: '4'  },
         { label: _tt('menu.fs.fmaxLabel', { hz: '3 kHz' }),   sub: _tempoReadSec(8000),  key: 'fs8',  cmd: '8'  },
         { label: _tt('menu.fs.fmaxLabel', { hz: '4 kHz' }),   sub: _tempoReadSec(16000) + ' ⭐', key: 'fs16', cmd: '16', accent: true },
-        { label: _tt('menu.fs.demod'), sub: _tempoReadSec(32000), key: 'fs32', cmd: '32' },
+        { label: _tt('menu.fs.demod'), sub: _tempoReadSec(32000) + ' · ' + _tt('menu.fs.demod.sub'), key: 'fs32', cmd: '32' },
       ];
 
       case L.BUMP_G: return [
@@ -223,13 +244,12 @@ const MenuModule = (() => {
       ];
 
       case L.BUMP_FS: return [
-        { label: '1 000 Hz',  sub: _tt('menu.fs.read', { sec: _bumpReadSec(1000) }),  key: 'bfs1',  cmd: '1000'  },
-        { label: '2 000 Hz',  sub: _tt('menu.fs.read', { sec: _bumpReadSec(2000) }),  key: 'bfs2',  cmd: '2000'  },
-        { label: '4 000 Hz',  sub: _tt('menu.fs.read', { sec: _bumpReadSec(4000) }),  key: 'bfs4',  cmd: '4000'  },
-        { label: '8 000 Hz',  sub: _tt('menu.fs.read', { sec: _bumpReadSec(8000) }),  key: 'bfs8',  cmd: '8000'  },
-        { label: '16 000 Hz', sub: _tt('menu.fs.read', { sec: _bumpReadSec(16000) }) + ' ⭐', key: 'bfs16', cmd: '16000', accent: true },
-        { label: '24 000 Hz', sub: _tt('menu.fs.read', { sec: _bumpReadSec(24000) }), key: 'bfs24', cmd: '24000' },
-        { label: '32 000 Hz', sub: _tt('menu.fs.read', { sec: _bumpReadSec(32000) }), key: 'bfs32', cmd: '32000' },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '400 Hz' }),  sub: _bumpReadSec(1000),  key: 'bfs1',  cmd: '1000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '800 Hz' }),  sub: _bumpReadSec(2000),  key: 'bfs2',  cmd: '2000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '1,6 kHz' }), sub: _bumpReadSec(4000),  key: 'bfs4',  cmd: '4000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '3 kHz' }),   sub: _bumpReadSec(8000),  key: 'bfs8',  cmd: '8000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '4 kHz' }),   sub: _bumpReadSec(16000) + ' ⭐', key: 'bfs16', cmd: '16000', accent: true },
+        { label: _tt('menu.fs.demod'), sub: _bumpReadSec(32000) + ' · ' + _tt('menu.fs.demod.sub'), key: 'bfs32', cmd: '32000' },
       ];
 
       case L.BODE_G: return [
@@ -241,13 +261,12 @@ const MenuModule = (() => {
       ];
 
       case L.BODE_FS: return [
-        { label: '1 000 Hz',  sub: _tt('menu.fs.read', { sec: _bodeReadSec(1000) }),  key: 'odfs1',  cmd: '1000'  },
-        { label: '2 000 Hz',  sub: _tt('menu.fs.read', { sec: _bodeReadSec(2000) }),  key: 'odfs2',  cmd: '2000'  },
-        { label: '4 000 Hz',  sub: _tt('menu.fs.read', { sec: _bodeReadSec(4000) }),  key: 'odfs4',  cmd: '4000'  },
-        { label: '8 000 Hz',  sub: _tt('menu.fs.read', { sec: _bodeReadSec(8000) }),  key: 'odfs8',  cmd: '8000'  },
-        { label: '16 000 Hz', sub: _tt('menu.fs.read', { sec: _bodeReadSec(16000) }) + ' ⭐', key: 'odfs16', cmd: '16000', accent: true },
-        { label: '24 000 Hz', sub: _tt('menu.fs.read', { sec: _bodeReadSec(24000) }), key: 'odfs24', cmd: '24000' },
-        { label: '32 000 Hz', sub: _tt('menu.fs.read', { sec: _bodeReadSec(32000) }), key: 'odfs32', cmd: '32000' },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '400 Hz' }),  sub: _bodeReadSec(1000),  key: 'odfs1',  cmd: '1000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '800 Hz' }),  sub: _bodeReadSec(2000),  key: 'odfs2',  cmd: '2000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '1,6 kHz' }), sub: _bodeReadSec(4000),  key: 'odfs4',  cmd: '4000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '3 kHz' }),   sub: _bodeReadSec(8000),  key: 'odfs8',  cmd: '8000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '4 kHz' }),   sub: _bodeReadSec(16000) + ' ⭐', key: 'odfs16', cmd: '16000', accent: true },
+        { label: _tt('menu.fs.demod'), sub: _bodeReadSec(32000) + ' · ' + _tt('menu.fs.demod.sub'), key: 'odfs32', cmd: '32000' },
       ];
 
       case L.SYNC_G: return [
@@ -259,13 +278,12 @@ const MenuModule = (() => {
       ];
 
       case L.SYNC_FS: return [
-        { label: '1 000 Hz',  sub: _tt('menu.fs.read', { sec: _syncReadSec(1000) }),  key: 'syfs1',  cmd: '1000'  },
-        { label: '2 000 Hz',  sub: _tt('menu.fs.read', { sec: _syncReadSec(2000) }),  key: 'syfs2',  cmd: '2000'  },
-        { label: '4 000 Hz',  sub: _tt('menu.fs.read', { sec: _syncReadSec(4000) }),  key: 'syfs4',  cmd: '4000'  },
-        { label: '8 000 Hz',  sub: _tt('menu.fs.read', { sec: _syncReadSec(8000) }),  key: 'syfs8',  cmd: '8000'  },
-        { label: '16 000 Hz', sub: _tt('menu.fs.read', { sec: _syncReadSec(16000) }) + ' ⭐', key: 'syfs16', cmd: '16000', accent: true },
-        { label: '24 000 Hz', sub: _tt('menu.fs.read', { sec: _syncReadSec(24000) }), key: 'syfs24', cmd: '24000' },
-        { label: '32 000 Hz', sub: _tt('menu.fs.read', { sec: _syncReadSec(32000) }), key: 'syfs32', cmd: '32000' },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '400 Hz' }),  sub: _syncReadSec(1000),  key: 'syfs1',  cmd: '1000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '800 Hz' }),  sub: _syncReadSec(2000),  key: 'syfs2',  cmd: '2000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '1,6 kHz' }), sub: _syncReadSec(4000),  key: 'syfs4',  cmd: '4000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '3 kHz' }),   sub: _syncReadSec(8000),  key: 'syfs8',  cmd: '8000'  },
+        { label: _tt('menu.fs.fmaxLabel', { hz: '4 kHz' }),   sub: _syncReadSec(16000) + ' ⭐', key: 'syfs16', cmd: '16000', accent: true },
+        { label: _tt('menu.fs.demod'), sub: _syncReadSec(32000) + ' · ' + _tt('menu.fs.demod.sub'), key: 'syfs32', cmd: '32000' },
       ];
 
       default: return [];
@@ -302,13 +320,6 @@ const MenuModule = (() => {
             if (_level === L.CONN) _render(L.CONN);
           });
           _render(L.CONN);
-          break;
-        }
-        if (btn.key === 'conn_usb') {
-          var usbUrl = /github\.io$/i.test(location.hostname)
-            ? 'install.html'
-            : 'https://jowhit.github.io/VibrationAnalyser-UI/install.html';
-          window.open(usbUrl, '_blank');
           break;
         }
         if (btn.key === 'conn_lang') {
@@ -458,7 +469,17 @@ const MenuModule = (() => {
           }
         };
         const _tempoReady = () => {
-          _armTempo();
+          // wsGoto remet AnalSession à IDLE : réarmer si le bouton a été caché.
+          if (typeof AnalSession !== 'undefined' && AnalSession.getState &&
+              AnalSession.getState() !== 'ARMED') {
+            _armTempo();
+          }
+          if (typeof AnalSession !== 'undefined' && AnalSession.markNavReady) {
+            AnalSession.markNavReady();
+          }
+          if (typeof AnalSession !== 'undefined' && AnalSession.syncUi) {
+            AnalSession.syncUi();
+          }
           setTimeout(() => {
             if (_switchTab) _switchTab('analyse');
             if (typeof AnalSession !== 'undefined' && AnalSession.syncUi) {
@@ -471,17 +492,23 @@ const MenuModule = (() => {
             _render(L.ROOT);
           }, 300);
         };
+        const _tempoFail = () => {
+          if (typeof AnalSession !== 'undefined' && AnalSession.reset) AnalSession.reset(true);
+          _path = ['menu.crumb.analyse', 'menu.crumb.temporal'];
+          _render(L.G_RANGE);
+        };
         // Duo : même chemin que Bump (A+B NAV_ACK) — évite Start sans B armé
         if (typeof DualSession !== 'undefined' && DualSession.available &&
             DualSession.available() && DualSession.startModule) {
           DualSession.startModule('analyse', 'WS_GOTO=ANAL_TEMP', {
             label: 'Temporel',
             onReady: _tempoReady,
-            onFail: _tempoReady,
+            onFail: _tempoFail,
           });
         } else if (_navGoto) {
           _navGoto('analyse', 'WS_GOTO=ANAL_TEMP', {
             onAck: _tempoReady,
+            onFail: _tempoFail,
             onTimeout: () => {
               console.warn('NAV timeout pour ANAL_TEMP');
               _tempoReady();
@@ -491,6 +518,8 @@ const MenuModule = (() => {
           _send('WS_GOTO=ANAL_TEMP\n');
           setTimeout(_tempoReady, 500);
         }
+        // wsGoto reset la session : afficher Démarrer après ce reset, sans attendre NAV_ACK.
+        _armTempo();
         break;
       }
 
@@ -508,15 +537,21 @@ const MenuModule = (() => {
             _resetToRoot();  // menu à la racine seulement une fois l'onglet affiché
           }, 50);
         };
+        const bumpFail = () => {
+          if (typeof BumpSession !== 'undefined' && BumpSession.reset) BumpSession.reset(true);
+          _path = ['menu.crumb.analyse', 'menu.crumb.bump', 'menu.crumb.gRange'];
+          _render(L.BUMP_G);
+        };
         if (typeof DualSession !== 'undefined') {
           DualSession.startModule('analyse', cmd, {
             label: 'Bump G=' + g + ' FS=' + fs,
             onReady: bumpReady,
-            onFail: bumpReady,
+            onFail: bumpFail,
           });
         } else if (_navGoto) {
           _navGoto('analyse', cmd, {
             onAck: bumpReady,
+            onFail: bumpFail,
             onTimeout: bumpReady,
           });
         } else {
@@ -541,15 +576,22 @@ const MenuModule = (() => {
           }
           _resetToRoot();  // menu à la racine seulement une fois la page Bode affichée
         };
+        const bodeFail = () => {
+          if (typeof BodeModuleSession !== 'undefined' && BodeModuleSession.reset) {
+            BodeModuleSession.reset(true);
+          }
+          _path = ['menu.crumb.analyse', 'menu.crumb.bode', 'menu.crumb.gRange'];
+          _render(L.BODE_G);
+        };
         if (typeof DualSession !== 'undefined' && DualSession.available &&
             DualSession.available() && DualSession.startModule) {
           DualSession.startModule('bode', cmd, {
             label: 'Bode G=' + g + ' FS=' + fs,
             onReady: bodeReady,
-            onFail: bodeReady,
+            onFail: bodeFail,
           });
         } else if (_navGoto) {
-          _navGoto('bode', cmd, { onAck: bodeReady, onTimeout: bodeReady });
+          _navGoto('bode', cmd, { onAck: bodeReady, onFail: bodeFail, onTimeout: bodeReady });
         } else {
           _send(cmd + '\n');
           setTimeout(bodeReady, 300);
@@ -572,15 +614,20 @@ const MenuModule = (() => {
           }
           _resetToRoot();  // menu à la racine seulement une fois la page Synchrone affichée
         };
+        const syncFail = () => {
+          if (typeof SyncSession !== 'undefined' && SyncSession.reset) SyncSession.reset(true);
+          _path = ['menu.crumb.analyse', 'menu.crumb.sync', 'menu.crumb.gRange'];
+          _render(L.SYNC_G);
+        };
         if (typeof DualSession !== 'undefined' && DualSession.available &&
             DualSession.available() && DualSession.startModule) {
           DualSession.startModule('sync', cmd, {
             label: 'Sync G=' + g + ' FS=' + fs,
             onReady: syncReady,
-            onFail: syncReady,
+            onFail: syncFail,
           });
         } else if (_navGoto) {
-          _navGoto('sync', cmd, { onAck: syncReady, onTimeout: syncReady });
+          _navGoto('sync', cmd, { onAck: syncReady, onFail: syncFail, onTimeout: syncReady });
         } else {
           _send(cmd + '\n');
           setTimeout(syncReady, 300);

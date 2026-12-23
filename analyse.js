@@ -275,6 +275,8 @@ let anZMin = 0, anZMax = 1;
 /** Zoom vertical temporel (>1 = zoom in). anYPan = décalage du centre (g). */
 let anYZoom = 1;
 let anYPan = 0;
+/** Zoom amplitude FFT / démod (>1 = zoom in). Auto-échelle Y ÷ zoom. */
+let anFftAmpZoom = 1;
 /** Dernière plage Y pleine (sans zoom) — pour clamp pan / scrollbar. */
 let _anYBaseMid = 0;
 let _anYFullHalf = 1;
@@ -348,7 +350,27 @@ let anDemodResult = null;
 let anSelStart  = -1;
 let anSelEnd    = -1;
 let anSelecting = false;
-const APAD = { l:52, r:12, t:14, b:30 };
+// b:40 → ticks + titre axe X sans overlap (ticks ~+12, titre ~+26)
+const APAD = { l:52, r:12, t:14, b:40 };
+let _anSizeRetry = 0;
+
+/** Dimensionne le canvas à la largeur réelle du wrap (évite 1er rendu étroit). */
+function _anBindCanvasSize(wrap, canvas) {
+  if (!wrap || !canvas) return false;
+  const W = wrap.clientWidth;
+  const H = wrap.clientHeight;
+  if (W < 8 || H < 8) {
+    if (_anSizeRetry < 12) {
+      _anSizeRetry++;
+      requestAnimationFrame(function () { analyseDraw(); });
+    }
+    return false;
+  }
+  _anSizeRetry = 0;
+  canvas.width = W;
+  canvas.height = H;
+  return true;
+}
 
 // ── Correction Fs ICM42688P ───────────────────────────────
 // Le firmware envoie maintenant le Fs effectif mesure (header F=) pour
@@ -871,9 +893,8 @@ function bumpSetConfig(g, fs, n) {
 function anDrawBumpLive() {
   const canvas = document.getElementById('an-canvas');
   const wrap = document.getElementById('an-canvas-wrap');
-  const W = wrap.offsetWidth || window.innerWidth;
-  const H = wrap.offsetHeight || 280;
-  canvas.width = W; canvas.height = H;
+  if (!_anBindCanvasSize(wrap, canvas)) return;
+  const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d');
   const P = APAD, pW = W - P.l - P.r, pH = H - P.t - P.b;
 
@@ -921,12 +942,12 @@ function anDrawBumpLive() {
     ctx.lineTo(x, P.t + pH + 4);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.fillText(_anBumpTimeLabel(ts, tStep), x, H - 16);
+    ctx.fillText(_anBumpTimeLabel(ts, tStep), x, P.t + pH + 12);
   }
   ctx.fillStyle = '#555';
   ctx.font = '10px Arial';
   ctx.textAlign = 'center';
-  ctx.fillText('Temps (s)', P.l + pW / 2, H - 2);
+  ctx.fillText('Temps (s)', P.l + pW / 2, P.t + pH + 26);
 
   function _strokeBumpWin(win, head, filled, color) {
     if (!win || !win.length) return;
@@ -984,7 +1005,7 @@ function _analyseFillFloat(raw, g, n) {
 
 function _analyseAfterReceive(t, fromB) {
   if (_wavSource) analysePause();
-  anMode = 'time'; anZMin = 0; anZMax = t; anYZoom = 1; anYPan = 0;
+  anMode = 'time'; anZMin = 0; anZMax = t; anYZoom = 1; anYPan = 0; anFftAmpZoom = 1;
   anMag = null; anMagVel = null; anMagDisp = null;
   anMagB = null; anMagVelB = null; anMagDispB = null; anCursorX = -1;
   // Ne pas vider anTachMarks ici : ANAL_TACH_* arrive juste après le binaire
@@ -996,19 +1017,26 @@ function _analyseAfterReceive(t, fromB) {
   anApplyLayoutByMode();
   anUpdateBtnStates();
   showTab('analyse');
-  // Filtre AAF JS (si ON) puis 32 kHz → démod directe (évite FFT large bande trompeuse).
+  // Filtre AAF JS (si ON). 32 kHz = AAF hardware off → large bande ; démod auto.
   const nom = _anNominalFs(anP && anP.fs);
+  function _anFirstPaint() {
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        anUpdateStats();
+        analyseDraw();
+      });
+    });
+  }
   if (anDispFilterOn) {
     _anApplyDisplayFilter(true);
   } else {
     _anSyncDispFilterBtn();
-    anUpdateStats();
-    analyseDraw();
+    _anFirstPaint();
   }
   if (!fromB && nom >= 30000) {
     setTimeout(function () {
       if (anData && typeof analyseRunDemod === 'function') analyseRunDemod();
-    }, 80);
+    }, 120);
   }
   if (!fromB) _anPersistSave();
 }
@@ -1918,21 +1946,36 @@ function _anPanByDeltaY(dyPx, pH, span0, pan0) {
 }
 
 function analyseYZoomIn() {
-  if (anMode !== 'time' || !anData) return;
-  anYZoom = _anClampYZoom(anYZoom * AN_YZOOM_FACTOR);
-  _anClampYPan();
-  analyseDraw();
+  if (!anData) return;
+  if (anMode === 'time') {
+    anYZoom = _anClampYZoom(anYZoom * AN_YZOOM_FACTOR);
+    _anClampYPan();
+    analyseDraw();
+    return;
+  }
+  if (anMode === 'fft' || anMode === 'demod') {
+    anFftAmpZoom = _anClampYZoom(anFftAmpZoom * AN_YZOOM_FACTOR);
+    analyseDraw();
+  }
 }
 function analyseYZoomOut() {
-  if (anMode !== 'time' || !anData) return;
-  anYZoom = _anClampYZoom(anYZoom / AN_YZOOM_FACTOR);
-  _anClampYPan();
-  analyseDraw();
+  if (!anData) return;
+  if (anMode === 'time') {
+    anYZoom = _anClampYZoom(anYZoom / AN_YZOOM_FACTOR);
+    _anClampYPan();
+    analyseDraw();
+    return;
+  }
+  if (anMode === 'fft' || anMode === 'demod') {
+    anFftAmpZoom = _anClampYZoom(anFftAmpZoom / AN_YZOOM_FACTOR);
+    analyseDraw();
+  }
 }
 function analyseYZoomReset() {
   anYZoom = 1;
   anYPan = 0;
-  if (anMode === 'time') analyseDraw();
+  anFftAmpZoom = 1;
+  if (anMode === 'time' || anMode === 'fft' || anMode === 'demod') analyseDraw();
 }
 window.analyseYZoomIn = analyseYZoomIn;
 window.analyseYZoomOut = analyseYZoomOut;
@@ -1946,9 +1989,8 @@ function anDrawTime() {
   const _sig = _anTimeSigA();
   const canvas=document.getElementById('an-canvas');
   const wrap=document.getElementById('an-canvas-wrap');
-  const W=wrap.offsetWidth||window.innerWidth;
-  const H=wrap.offsetHeight||280;
-  canvas.width=W; canvas.height=H;
+  if (!_anBindCanvasSize(wrap, canvas)) return;
+  const W=canvas.width, H=canvas.height;
   const ctx=canvas.getContext('2d');
   const P=APAD,pW=W-P.l-P.r,pH=H-P.t-P.b;
   const fs=anP.fs,n=anP.n;
@@ -1987,10 +2029,10 @@ function anDrawTime() {
     ctx.strokeStyle='#888';ctx.lineWidth=1;
     ctx.beginPath();ctx.moveTo(x,P.t+pH);ctx.lineTo(x,P.t+pH+4);ctx.stroke();
     ctx.fillStyle='#333';ctx.font='9px Arial';ctx.textAlign='center';
-    ctx.fillText(ts.toFixed(3)+'s',x,H-2);
+    ctx.fillText(ts.toFixed(3)+'s', x, P.t + pH + 12);
   }
   ctx.fillStyle='#555';ctx.font='10px Arial';ctx.textAlign='center';
-  ctx.fillText('Temps (s)',P.l+pW/2,H);
+  ctx.fillText('Temps (s)', P.l + pW / 2, P.t + pH + 26);
   ctx.save();ctx.beginPath();ctx.rect(P.l,P.t,pW,pH);ctx.clip();
   const step=Math.max(1,Math.floor((i1-i0)/pW/2));
   function _strokeSig(sig, color, width, sampleShift) {
@@ -2194,9 +2236,8 @@ function anDrawFFT() {
   const decimals = (anUnit === 'g') ? 3 : 2;
   const canvas = document.getElementById('an-canvas');
   const wrap = document.getElementById('an-canvas-wrap');
-  const W = wrap.offsetWidth || window.innerWidth;
-  const H = wrap.offsetHeight || 280;
-  canvas.width = W; canvas.height = H;
+  if (!_anBindCanvasSize(wrap, canvas)) return;
+  const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d');
   const zMin = anZMin, zMax = Math.min(anZMax, maxRpm);
   const P = APAD, fs = anP.fs, fsB = _anFsB();
@@ -2224,7 +2265,8 @@ function anDrawFFT() {
   }
   if (maxPeak === 0) maxPeak = 1;
   const ampK = _anAmpScaleFromPeak();
-  const maxA = maxPeak * ampK; // échelle Y selon métrique
+  // Zoom amplitude (Shift+molette / pincement Y) : réduit le plafond Y
+  const maxA = (maxPeak * ampK) / Math.max(anFftAmpZoom, 1e-9);
   const aS = pH / (maxA * 1.1);
   const aSDraw = aS * ampK; // mag[] reste en peak → multiplie à l'affichage
   for (let g = 0; g <= 5; g++) {
@@ -2254,10 +2296,10 @@ function anDrawFFT() {
     } else {
       tick = rpm >= 1000 ? (rpm / 1000).toFixed(1) + 'k' : rpm.toFixed(0);
     }
-    ctx.fillText(tick, x, H - 2);
+    ctx.fillText(tick, x, P.t + pH + 12);
   }
   ctx.fillStyle = '#555'; ctx.font = '10px Arial'; ctx.textAlign = 'center';
-  ctx.fillText(_anFftXAxisLabel(), P.l + pW / 2, H);
+  ctx.fillText(_anFftXAxisLabel(), P.l + pW / 2, P.t + pH + 26);
   const dualFft = !!magB;
   ctx.save(); ctx.beginPath(); ctx.rect(P.l, P.t, pW, pH); ctx.clip();
   if (_anVisB() && magB) {
@@ -2306,22 +2348,22 @@ function anDrawFFT() {
         ctx.lineTo(xH, P.t + pH);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillText(h + 'X', Math.min(xH + 3, W - 40), P.t + pH - 4 - (h - 1) * 11);
+        ctx.fillText(h + 'X', Math.min(xH + 3, W - 40), P.t + 14 + (h - 1) * 11);
       }
-      ctx.fillText(_anFmtFftX(tachRpm) + ' tach', P.l + 6, P.t + pH - 4);
+      ctx.fillText(_anFmtFftX(tachRpm) + ' tach', P.l + 6, P.t + pH - 6);
     }
   }
   ctx.restore();
-  // Légende
+  // Légende (sous le label pic pour éviter overlap)
   ctx.font = 'bold 10px Arial'; ctx.textAlign = 'left';
   if (dualFft) {
     ctx.fillStyle = _anVisA() ? AN_COLOR_A : '#bbb';
-    ctx.fillText('A', P.l + 6, P.t + 12);
+    ctx.fillText('A', P.l + 6, P.t + 24);
     ctx.fillStyle = _anVisB() ? AN_COLOR_B : '#bbb';
-    ctx.fillText('B', P.l + 28, P.t + 12);
+    ctx.fillText('B', P.l + 28, P.t + 24);
   } else {
     ctx.fillStyle = _anVisA() ? _anPrimaryColor() : '#bbb';
-    ctx.fillText(_anPrimaryTag(), P.l + 6, P.t + 12);
+    ctx.fillText(_anPrimaryTag(), P.l + 6, P.t + 24);
   }
   if (anCursorX >= P.l && anCursorX <= P.l + pW && magPk) {
     const rpm = zMin + ((anCursorX - P.l) / pW) * span;
@@ -2337,9 +2379,8 @@ function anDrawFFT() {
 function anDrawDemod() {
   const canvas = document.getElementById('an-canvas');
   const wrap   = document.getElementById('an-canvas-wrap');
-  const W = wrap.offsetWidth || window.innerWidth;
-  const H = wrap.offsetHeight || 280;
-  canvas.width = W; canvas.height = H;
+  if (!_anBindCanvasSize(wrap, canvas)) return;
+  const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d');
   const P = APAD, pW = W-P.l-P.r, pH = H-P.t-P.b;
 
@@ -2374,7 +2415,7 @@ function anDrawDemod() {
   }
   if (!maxPeak) maxPeak = 1;
   const ampK = _anAmpScaleFromPeak();
-  const maxA = maxPeak * ampK;
+  const maxA = (maxPeak * ampK) / Math.max(anFftAmpZoom, 1e-9);
   const aS = pH / (maxA * 1.1);
   const aSDraw = aS * ampK;
 
@@ -2392,17 +2433,26 @@ function anDrawDemod() {
   ctx.textAlign = 'center'; ctx.font = '10px Arial'; ctx.fillStyle = '#333';
   ctx.fillText('Ampl. env. ' + _anAmpMetricTag(), 0, 0); ctx.restore();
 
-  // ── Grille V + labels X (RPM) ────────────────────────
+  // ── Grille V + labels X (respecte RPM / Hz / Ordre) ──
   const xticks = Math.min(8, Math.floor(pW/55));
   for (let ti = 0; ti <= xticks; ti++) {
     const rpm = zMin + span*ti/xticks, x = P.l + (rpm-zMin)/span*pW;
     ctx.strokeStyle = '#888'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, P.t+pH); ctx.lineTo(x, P.t+pH+4); ctx.stroke();
     ctx.fillStyle = '#333'; ctx.font = '9px Arial'; ctx.textAlign = 'center';
-    ctx.fillText(rpm>=1000?(rpm/1000).toFixed(1)+'k':rpm.toFixed(0), x, H-2);
+    const xv = _anFftXFromRpm(rpm);
+    let tick;
+    if (anFftXMode === 'order' && _anOrderRefRpm() > 0) {
+      tick = xv >= 10 ? xv.toFixed(1) : xv.toFixed(2);
+    } else if (anFftXMode === 'hz') {
+      tick = xv >= 100 ? xv.toFixed(0) : xv.toFixed(1);
+    } else {
+      tick = rpm >= 1000 ? (rpm / 1000).toFixed(1) + 'k' : rpm.toFixed(0);
+    }
+    ctx.fillText(tick, x, P.t + pH + 12);
   }
   ctx.fillStyle = '#555'; ctx.font = '10px Arial'; ctx.textAlign = 'center';
-  ctx.fillText('Fréquence (RPM)', P.l+pW/2, H);
+  ctx.fillText(_anFftXAxisLabel(), P.l + pW / 2, P.t + pH + 26);
 
   // ── Zone clippée ─────────────────────────────────────
   ctx.save(); ctx.beginPath(); ctx.rect(P.l, P.t, pW, pH); ctx.clip();
@@ -2505,7 +2555,7 @@ function anDrawDemod() {
     ctx.strokeStyle = '#cc0000'; ctx.lineWidth = 1; ctx.setLineDash([4,3]);
     ctx.beginPath(); ctx.moveTo(cx, P.t); ctx.lineTo(cx, P.t+pH); ctx.stroke();
     ctx.setLineDash([]);
-    const lines = [freqsRpm[idx].toFixed(0)+' RPM', amps[idx].toFixed(5)];
+    const lines = [_anFmtFftX(freqsRpm[idx]), amps[idx].toFixed(5)];
     ctx.font = 'bold 10px Arial';
     const tw = Math.max(...lines.map(l => ctx.measureText(l).width));
     const bw = tw+8, bh = lines.length*13+5;
@@ -2631,7 +2681,7 @@ anWrap.addEventListener('touchstart', (e) => {
     anTouchMode='pinch'; anCursorX=-1; anSelecting=false;
     anPinD0=anDist(e); anPinMin0=anZMin; anPinMax0=anZMax;
     anPinDy0 = Math.abs(e.touches[0].clientY - e.touches[1].clientY) || 1;
-    anPinYZoom0 = anYZoom;
+    anPinYZoom0 = (anMode === 'fft' || anMode === 'demod') ? anFftAmpZoom : anYZoom;
   }
 }, {passive:true});
 
@@ -2703,11 +2753,18 @@ anWrap.addEventListener('touchmove', (e) => {
   } else if(anTouchMode==='pinch' && e.touches.length===2){
     const dxF = Math.abs(e.touches[0].clientX - e.touches[1].clientX);
     const dyF = Math.abs(e.touches[0].clientY - e.touches[1].clientY);
-    // Temps : pincement surtout vertical → zoom Y (Android)
-    if (anMode === 'time' && dyF > dxF * 1.2 && anPinDy0 > 0) {
-      anYZoom = _anClampYZoom(anPinYZoom0 * (dyF / anPinDy0));
-      analyseDraw();
-      return;
+    // Pincement surtout vertical → zoom Y (temps) / amplitude (FFT, démod)
+    if (dyF > dxF * 1.2 && anPinDy0 > 0) {
+      if (anMode === 'time') {
+        anYZoom = _anClampYZoom(anPinYZoom0 * (dyF / anPinDy0));
+        analyseDraw();
+        return;
+      }
+      if (anMode === 'fft' || anMode === 'demod') {
+        anFftAmpZoom = _anClampYZoom(anPinYZoom0 * (dyF / anPinDy0));
+        analyseDraw();
+        return;
+      }
     }
     const ratio=anPinD0/anDist(e);
     const center=(anPinMin0+anPinMax0)/2;
@@ -2960,6 +3017,7 @@ function _anResetZoom() {
   anZMax = _anMaxVal();
   anYZoom = 1;
   anYPan = 0;
+  anFftAmpZoom = 1;
   anCursorX = -1;
   if (anMode === 'time') _anClearTimeCursors();
   analyseDraw();
@@ -3057,13 +3115,22 @@ if (anWrap) {
     if (!anData) return;
     if (anMode === 'bump_wait' || anMode === 'bump_stream') return;
     e.preventDefault();
-    // Shift + molette = zoom vertical (temps). Sens : molette bas = zoom in.
-    if (anMode === 'time' && e.shiftKey) {
-      anYZoom = _anClampYZoom(
-        anYZoom * (e.deltaY > 0 ? AN_YZOOM_FACTOR : (1 / AN_YZOOM_FACTOR))
-      );
-      analyseDraw();
-      return;
+    // Shift + molette = zoom vertical / amplitude. Sens : molette bas = zoom in.
+    if (e.shiftKey) {
+      if (anMode === 'time') {
+        anYZoom = _anClampYZoom(
+          anYZoom * (e.deltaY > 0 ? AN_YZOOM_FACTOR : (1 / AN_YZOOM_FACTOR))
+        );
+        analyseDraw();
+        return;
+      }
+      if (anMode === 'fft' || anMode === 'demod') {
+        anFftAmpZoom = _anClampYZoom(
+          anFftAmpZoom * (e.deltaY > 0 ? AN_YZOOM_FACTOR : (1 / AN_YZOOM_FACTOR))
+        );
+        analyseDraw();
+        return;
+      }
     }
     // Molette bas = zoom in (sens inversé vs défaut navigateur)
     const factor = e.deltaY > 0 ? (1 / AN_WHEEL_FACTOR) : AN_WHEEL_FACTOR;
@@ -3395,7 +3462,7 @@ function anSetUnit(unit) {
     _anZoomFullSpectrum();
   } else {
     _anEnsureTimeIntegrated();
-    anYZoom = 1; anYPan = 0;
+    anYZoom = 1; anYPan = 0; anFftAmpZoom = 1;
   }
   anUpdateBtnStates();
   analyseDraw();
@@ -3624,11 +3691,17 @@ function analyseSave() {
   if (!nom) return;
   if (pick === '2') {
     _anDownloadDualEnsemble(nom, false);
+    if (typeof AnalSession !== 'undefined' && AnalSession.rearmAfterSave) {
+      AnalSession.rearmAfterSave();
+    }
     return;
   }
   const p = _anSigForProbe(pick);
   if (!p) return;
   _anDownloadTxt(p.sig, nom, p.tag);
+  if (typeof AnalSession !== 'undefined' && AnalSession.rearmAfterSave) {
+    AnalSession.rearmAfterSave();
+  }
 }
 
 function _anDownloadCSV(sig, baseNom, tag) {
@@ -3884,7 +3957,7 @@ function _anApplyLoadedCapture(parsed, fileName) {
     anTachMarks = [];
   }
 
-  anMode = 'time'; anZMin = 0; anZMax = anP.t; anYZoom = 1; anYPan = 0;
+  anMode = 'time'; anZMin = 0; anZMax = anP.t; anYZoom = 1; anYPan = 0; anFftAmpZoom = 1;
   anMag = null; anMagVel = null; anMagB = null; anMagVelB = null; anCursorX = -1;
   if (typeof _anClearTimeCursors === 'function') _anClearTimeCursors();
   anUnit = 'g'; anDataDisplay = null; anDataDisplayB = null; anFilterInfo = '';
@@ -4095,8 +4168,17 @@ function _anDisplayCutoffHz() {
 function _anSyncDispFilterBtn() {
   const btn = document.getElementById('btn-an-disp-filt');
   if (!btn) return;
+  // 32 kHz : AAF hardware déjà off — le bouton ne coupe rien (large bande)
+  const nom = (anP && anP.fs) ? _anNominalFs(anP.fs) : 0;
+  if (nom >= 30000) {
+    btn.textContent = 'AAF n/a';
+    btn.classList.remove('active');
+    btn.title = '32 kHz = large bande (AAF hardware off). Filtre affichage inactif.';
+    return;
+  }
   btn.textContent = anDispFilterOn ? 'Filtre ON' : 'Filtre OFF';
   btn.classList.toggle('active', anDispFilterOn);
+  btn.title = 'ON = passe-bas AAF (Fmax). OFF = spectre jusqu\'à Fs/2';
 }
 
 function _anApplyDisplayFilter(silent) {
